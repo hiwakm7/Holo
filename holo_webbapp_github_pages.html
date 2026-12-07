@@ -1,0 +1,2118 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#E2725B" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Holo" />
+  <title>Holo – Din Stöttande Ekonomicoach</title>
+
+  <!-- Appikon & Webbapp-manifest för GitHub Pages -->
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+
+  <!-- Google Font: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- React, ReactDOM, Babel & Lucide Icons via CDN (kräver inget byggsteg på GitHub) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="font-sans antialiased">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // --- ENKEL IKON-KOMPONENT SOM ANVÄNDER LUCIDE VIA CDN ---
+    const Icon = ({ name, className = 'h-4 w-4' }) => {
+      const ref = useRef(null);
+      useEffect(() => {
+        if (!ref.current || !window.lucide) return;
+        const iconDef = window.lucide.icons[name];
+        if (!iconDef) return;
+        const svg = window.lucide.createElement(iconDef);
+        svg.setAttribute('class', className);
+        ref.current.innerHTML = '';
+        ref.current.appendChild(svg);
+      }, [name, className]);
+      return <span ref={ref} className="inline-flex items-center justify-center shrink-0" />;
+    };
+
+    // --- HJÄLPFUNKTIONER ---
+    const formatSEK = (amount) => {
+      return new Intl.NumberFormat('sv-SE', {
+        style: 'currency',
+        currency: 'SEK',
+        maximumFractionDigits: 0
+      }).format(Math.round(amount || 0));
+    };
+
+    const createId = (prefix = 'id') =>
+      `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const daysUntil = (dateStr) => {
+      if (!dateStr) return 0;
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const target = new Date(dateStr);
+      if (Number.isNaN(target.getTime())) return 0;
+      target.setHours(0, 0, 0, 0);
+      return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+    };
+
+    const getLastCancelDate = (dateStr, noticeDays) => {
+      if (!dateStr) return '';
+      const target = new Date(dateStr);
+      if (Number.isNaN(target.getTime())) return '';
+      target.setDate(target.getDate() - (Number(noticeDays) || 0));
+      return target.toISOString().split('T')[0];
+    };
+
+    const DEBT_KEYWORDS = [
+      'lån',
+      'bolån',
+      'blancolån',
+      'billån',
+      'bilån',
+      'kredit',
+      'kreditkort',
+      'skuld'
+    ];
+
+    const hasDebtKeyword = (text) => {
+      if (!text) return false;
+      const lower = text.toLowerCase();
+      return DEBT_KEYWORDS.some((kw) => lower.includes(kw));
+    };
+
+    // --- SKATTETABELL 32 BERÄKNING (BRUTTO -> NETTO) ---
+    const calculateNetFromTable32 = (grossMonthly) => {
+      const gross = Number(grossMonthly) || 0;
+      if (gross <= 0) return { gross: 0, net: 0, tax: 0, effectiveRate: 0 };
+
+      const yearlyGross = gross * 12;
+      if (yearlyGross <= 24800) return { gross, net: gross, tax: 0, effectiveRate: 0 };
+
+      const municipalRate = 0.3215;
+      let basicDeduction = 16800;
+      if (yearlyGross < 150000) basicDeduction = 44000;
+      else if (yearlyGross < 400000) basicDeduction = 24000;
+
+      const taxableMunicipal = Math.max(0, yearlyGross - basicDeduction);
+      let yearlyTax = taxableMunicipal * municipalRate;
+
+      let earnedIncomeCredit = 0;
+      if (yearlyGross <= 150000) {
+        earnedIncomeCredit = (yearlyGross - 24800) * 0.28;
+      } else if (yearlyGross <= 420000) {
+        earnedIncomeCredit = 35000 + (yearlyGross - 150000) * 0.065;
+      } else {
+        earnedIncomeCredit = 52550;
+      }
+
+      yearlyTax = Math.max(0, yearlyTax - earnedIncomeCredit);
+
+      const stateTaxThreshold = 643100;
+      if (yearlyGross > stateTaxThreshold) {
+        yearlyTax += (yearlyGross - stateTaxThreshold) * 0.2;
+      }
+
+      yearlyTax += Math.min(1300, yearlyGross * 0.0025) + yearlyGross * 0.0026;
+
+      const monthlyTax = Math.min(gross, Math.round(yearlyTax / 12));
+      const monthlyNet = Math.max(0, Math.round(gross - monthlyTax));
+      const effectiveRate = gross > 0 ? Math.round((monthlyTax / gross) * 1000) / 10 : 0;
+
+      return { gross, net: monthlyNet, tax: monthlyTax, effectiveRate };
+    };
+
+    const SAVINGS_MILESTONES = [
+      { id: '10k', label: '10k', amount: 10000, title: 'Trygg startbuffert' },
+      { id: '25k', label: '25k', amount: 25000, title: 'Stabil vardagsbuffert' },
+      { id: '50k', label: '50k', amount: 50000, title: 'Frihetsbuffert' },
+      { id: '100k', label: '100k', amount: 100000, title: 'Första hundratusen' },
+      { id: '250k', label: '250k', amount: 250000, title: 'Kvarts miljon' },
+      { id: '500k', label: '500k', amount: 500000, title: 'Halv miljon' },
+      { id: '1m', label: '1m', amount: 1000000, title: 'Miljonärsmålet' },
+      { id: '5m', label: '5m', amount: 5000000, title: 'Ekonomisk frihet' }
+    ];
+
+    const MEMBER_COLORS = [
+      { id: 'coral', bg: 'bg-[#E2725B]' },
+      { id: 'peach', bg: 'bg-[#F0A484]' },
+      { id: 'apricot', bg: 'bg-[#E88A6B]' },
+      { id: 'blush', bg: 'bg-[#F3B59B]' },
+      { id: 'warmcoral', bg: 'bg-[#D6634D]' }
+    ];
+
+    const getMemberColorStyle = (colorId) =>
+      MEMBER_COLORS.find((c) => c.id === colorId) || MEMBER_COLORS[0];
+
+    const MARKET_OFFERS = [
+      {
+        id: 'offer-mob-1',
+        category: 'Mobilabonnemang',
+        provider: 'Hallon',
+        planName: 'Mobil 25 GB – Fri surf på sociala medier',
+        monthlyPrice: 149,
+        bindingMonths: 0,
+        badge: 'Mest prisvärd',
+        highlights: ['Ingen bindningstid', 'Spara oanvänd surf upp till 100 GB', 'Fria samtal & SMS i EU']
+      },
+      {
+        id: 'offer-mob-2',
+        category: 'Mobilabonnemang',
+        provider: 'Vimla',
+        planName: 'Mobil 20 GB – 5G-nät',
+        monthlyPrice: 160,
+        bindingMonths: 0,
+        badge: 'Toppbetyg',
+        highlights: ['Ingen bindningstid eller uppsägningstid', 'Pausa abonnemanget när du vill', 'Telenors 5G-nät']
+      },
+      {
+        id: 'offer-net-1',
+        category: 'Bredband & Nät',
+        provider: 'Inleed',
+        planName: 'Fiber 250/250 Mbit/s',
+        monthlyPrice: 319,
+        bindingMonths: 0,
+        badge: 'Lägst pris',
+        highlights: ['Ingen bindningstid', 'Fast IP-adress ingår', 'Svensk kundservice']
+      },
+      {
+        id: 'offer-net-2',
+        category: 'Bredband & Nät',
+        provider: 'Bahnhof',
+        planName: 'Fiber 250/250 Mbit/s + Integritetsskydd',
+        monthlyPrice: 349,
+        bindingMonths: 0,
+        badge: 'Populärast',
+        highlights: ['Gratis VPN & integritetsskydd', 'Ingen bindningstid', 'Hög driftsäkerhet']
+      },
+      {
+        id: 'offer-el-1',
+        category: 'Elavtal',
+        provider: 'Tibber',
+        planName: 'Timprisavtal – Smart elstyrning utan påslag',
+        monthlyPrice: 690,
+        bindingMonths: 0,
+        badge: 'Smartast',
+        highlights: ['Inköpspris timme för timme', 'Ingen bindningstid', 'Sänk elkostnaden automatiskt']
+      },
+      {
+        id: 'offer-el-2',
+        category: 'Elavtal',
+        provider: 'Greenely',
+        planName: '100 % Förnybar el till inköpspris',
+        monthlyPrice: 720,
+        bindingMonths: 0,
+        badge: 'Grön el',
+        highlights: ['69 kr/mån + spotpris', 'Ingen bindningstid', 'Smart elöversikt']
+      },
+      {
+        id: 'offer-ins-1',
+        category: 'Försäkringar',
+        provider: 'Hedvig',
+        planName: 'Hemförsäkring Villa / Bostadsrätt + Allrisk',
+        monthlyPrice: 189,
+        bindingMonths: 0,
+        badge: 'Snabbast skadereglering',
+        highlights: ['Ingen bindningstid', 'Drulle/allrisk ingår', 'Skadeanmälan på minuter i appen']
+      }
+    ];
+
+    const DEAL_CATEGORIES = ['Alla', 'Elavtal', 'Mobilabonnemang', 'Bredband & Nät', 'Försäkringar'];
+
+    const getFutureDate = (daysFromNow) => {
+      const d = new Date();
+      d.setDate(d.getDate() + daysFromNow);
+      return d.toISOString().split('T')[0];
+    };
+
+    const DEMO_MEMBERS = [
+      { id: 'alex', name: 'Alex', role: 'Partner / Sambo', color: 'coral' },
+      { id: 'sam', name: 'Sam', role: 'Partner / Sambo', color: 'peach' }
+    ];
+
+    const DEMO_INCOMES = [
+      { id: 'inc-1', scope: 'shared', name: 'Alex lön (före skatt)', amount: 42000, isTaxableSalary: true },
+      { id: 'inc-2', scope: 'shared', name: 'Sam lön (före skatt)', amount: 38000, isTaxableSalary: true },
+      { id: 'inc-3', scope: 'shared', name: 'Barnbidrag', amount: 1250, isTaxableSalary: false },
+      { id: 'inc-4', scope: 'alex', name: 'Alex lön (före skatt)', amount: 42000, isTaxableSalary: true },
+      { id: 'inc-5', scope: 'sam', name: 'Sam lön (före skatt)', amount: 38000, isTaxableSalary: true }
+    ];
+
+    const DEMO_BUDGET_ITEMS = [
+      { id: 'b-1', scope: 'shared', name: 'Boende & Bolån', amount: 14500, type: 'fixed', interestRate: 3.45, remainingDebt: 2450000 },
+      { id: 'b-2', scope: 'shared', name: 'Elavtal & Drift', amount: 1250, type: 'fixed', interestRate: 0, remainingDebt: 0 },
+      { id: 'b-3', scope: 'shared', name: 'Bredband & Mobil', amount: 980, type: 'fixed', interestRate: 0, remainingDebt: 0 },
+      { id: 'b-4', scope: 'shared', name: 'Hemförsäkring', amount: 340, type: 'fixed', interestRate: 0, remainingDebt: 0 },
+      { id: 'b-5', scope: 'shared', name: 'Mat & Hushåll', amount: 6800, type: 'variable', interestRate: 0, remainingDebt: 0 },
+      { id: 'b-6', scope: 'shared', name: 'Månadssparande Buffert', amount: 5500, type: 'savings', interestRate: 0, remainingDebt: 0 }
+    ];
+
+    const WEEKLY_QUIZ_QUESTIONS = [
+      {
+        id: 'q1',
+        question: 'Vad innebär "ränta-på-ränta"-effekten när du månadssparar?',
+        options: [
+          'Att du får avkastning både på dina insättningar och på tidigare avkastning',
+          'Att banken höjer din sparränta varje månad automatiskt',
+          'Att du slipper betala skatt på ditt sparande'
+        ],
+        correctIndex: 0,
+        explanation: 'Ränta-på-ränta gör att avkastningen själv börjar generera ny avkastning – snöbollen rullar snabbare ju längre tid du sparar!'
+      },
+      {
+        id: 'q2',
+        question: 'Vilket lån lönar det sig matematiskt mest att betala av först enligt Lavin-metoden?',
+        options: [
+          'Lånet med lägst belopp',
+          'Lånet med högst effektiv ränta',
+          'Lånet som du haft längst tid'
+        ],
+        correctIndex: 1,
+        explanation: 'Genom att fokusera extra amortering på lånet med högst ränta (t.ex. kreditkort eller blancolån) minskar du dina räntekostnader snabbast.'
+      },
+      {
+        id: 'q3',
+        question: 'Hur påverkar Riksbankens styrränta din privatekonomi i vardagen?',
+        options: [
+          'Den styr enbart priset på mat i butik',
+          'Den påverkar bankernas bolåneräntor och sparräntor',
+          'Den bestämmer hur hög kommunalskatt du betalar'
+        ],
+        correctIndex: 1,
+        explanation: 'Styrräntan (makroekonomi) styr vad det kostar för banker att låna pengar, vilket direkt påverkar både din bolåneränta och sparränta.'
+      }
+    ];
+
+    const ECON_GUIDES = [
+      {
+        id: 'micro-1',
+        type: 'Mikroekonomi',
+        title: 'Alternativkostnad – vad kostar ett köp egentligen?',
+        summary: 'Varje krona du lägger på något idag är en krona du inte kan använda till ditt sparmål imorgon.',
+        detail: 'Inom mikroekonomi kallas detta alternativkostnad. Om du avstår ett impulsköp på 1 000 kr och istället låter det växa med 7 % per år blir det nästan 2 000 kr om 10 år.'
+      },
+      {
+        id: 'micro-2',
+        type: 'Mikroekonomi',
+        title: 'Fasta vs. rörliga kostnader i hushållet',
+        summary: 'Varför det är smartast att börja med de fasta avtalen.',
+        detail: 'Fasta kostnader (el, bredband, försäkringar, abonnemang) dras automatiskt varje månad. Att omförhandla dem en enda gång ger effekt hela året utan att du behöver ändra dina vardagsvanor.'
+      },
+      {
+        id: 'macro-1',
+        type: 'Makroekonomi',
+        title: 'Inflation & köpkraft – varför pengar tappar värde på nollräntekonto',
+        summary: 'När priserna i samhället stiger med 2 % per år behöver dina sparpengar också växa.',
+        detail: 'Inflation betyder att samma varukorg kostar mer över tid. Därför är det bra att ha bufferten på ett sparkonto med ränta och långsiktigt sparande investerat.'
+      },
+      {
+        id: 'macro-2',
+        type: 'Makroekonomi',
+        title: 'Styrräntan & konjunkturen',
+        summary: 'Så hänger Riksbankens beslut ihop med din plånbok.',
+        detail: 'När ekonomin går på högvarv och inflationen är hög höjer Riksbanken styrräntan för att dämpa konsumtionen. När ekonomin bromsar in sänks räntan för att ge hushållen mer utrymme.'
+      }
+    ];
+
+    const STORAGE_KEY = 'holo_github_pages_v1';
+
+    function App() {
+      const saved = useMemo(() => {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      }, []);
+
+      const [darkMode, setDarkMode] = useState(saved?.darkMode ?? false);
+      const [showDemoBanner, setShowDemoBanner] = useState(saved?.showDemoBanner ?? true);
+      const [isAdvancedMode, setIsAdvancedMode] = useState(saved?.isAdvancedMode ?? false);
+      const [activeTab, setActiveTab] = useState('home');
+      const [economySubTab, setEconomySubTab] = useState('budget');
+      const [savingsSubTab, setSavingsSubTab] = useState('goals');
+      const [learnSubTab, setLearnSubTab] = useState('quiz');
+      const [menuSubView, setMenuSubView] = useState('root');
+      const [viewMode, setViewMode] = useState(saved?.viewMode || 'shared');
+
+      const [members, setMembers] = useState(saved?.members || []);
+      const [incomes, setIncomes] = useState(saved?.incomes || []);
+      const [budgetItems, setBudgetItems] = useState(saved?.budgetItems || []);
+      const [contracts, setContracts] = useState(saved?.contracts || []);
+      const [subscriptions, setSubscriptions] = useState(saved?.subscriptions || []);
+      const [debts, setDebts] = useState(saved?.debts || []);
+      const [goalsByScope, setGoalsByScope] = useState(saved?.goalsByScope || {});
+      const [completedTips, setCompletedTips] = useState(saved?.completedTips || []);
+      const [budgetFilter, setBudgetFilter] = useState('all');
+
+      const [quizAnswers, setQuizAnswers] = useState(saved?.quizAnswers || {});
+      const [pauseItems, setPauseItems] = useState(saved?.pauseItems || []);
+      const [newPauseName, setNewPauseName] = useState('');
+      const [newPausePrice, setNewPausePrice] = useState('');
+      const [econFilter, setEconFilter] = useState('Alla');
+      const [expandedGuideId, setExpandedGuideId] = useState('micro-1');
+
+      const [debtStrategy, setDebtStrategy] = useState('avalanche');
+      const [extraMonthlyPayment, setExtraMonthlyPayment] = useState(0);
+      const [snowballMonthlySave, setSnowballMonthlySave] = useState(1000);
+      const [snowballYears, setSnowballYears] = useState(10);
+      const [snowballReturnRate, setSnowballReturnRate] = useState(7.0);
+
+      const [stressParams, setStressParams] = useState(
+        saved?.stressParams || { bufferSavings: 0, mortgageBalance: 0 }
+      );
+      const [rateHike, setRateHike] = useState(2.0);
+      const [extraUtilitiesCost, setExtraUtilitiesCost] = useState(1000);
+      const [incomeDropPercent, setIncomeDropPercent] = useState(10);
+
+      const [selectedDealCategory, setSelectedDealCategory] = useState('Alla');
+      const [onlyNoBinding, setOnlyNoBinding] = useState(false);
+
+      const [activeSheet, setActiveSheet] = useState(null);
+      const [editingItem, setEditingItem] = useState(null);
+      const [confirmRemoveMember, setConfirmRemoveMember] = useState(null);
+      const [newMemberForm, setNewMemberForm] = useState({
+        name: '',
+        role: 'Partner / Sambo',
+        color: 'coral',
+        addSampleBudget: true
+      });
+      const [celebrationToast, setCelebrationToast] = useState(null);
+      const fileInputRef = useRef(null);
+
+      // PWA INSTALLATIONSSTÖD
+      const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+      const [isAppInstalled, setIsAppInstalled] = useState(false);
+
+      useEffect(() => {
+        const handleBeforeInstall = (e) => {
+          e.preventDefault();
+          setDeferredInstallPrompt(e);
+        };
+        const handleAppInstalled = () => {
+          setIsAppInstalled(true);
+          setDeferredInstallPrompt(null);
+          triggerCelebration('Holo installerad!', 'Webbappen finns nu på din hemskärm.');
+        };
+        if (window.matchMedia('(display-mode: standalone)').matches) {
+          setIsAppInstalled(true);
+        }
+        window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+        window.addEventListener('appinstalled', handleAppInstalled);
+        return () => {
+          window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+          window.removeEventListener('appinstalled', handleAppInstalled);
+        };
+      }, []);
+
+      const handleInstallWebApp = async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          const { outcome } = await deferredInstallPrompt.userChoice;
+          if (outcome === 'accepted') setDeferredInstallPrompt(null);
+        } else {
+          setActiveSheet('install');
+        }
+      };
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              darkMode,
+              showDemoBanner,
+              isAdvancedMode,
+              viewMode,
+              members,
+              incomes,
+              budgetItems,
+              contracts,
+              subscriptions,
+              debts,
+              goalsByScope,
+              completedTips,
+              stressParams,
+              quizAnswers,
+              pauseItems
+            })
+          );
+        } catch {}
+      }, [
+        darkMode,
+        showDemoBanner,
+        isAdvancedMode,
+        viewMode,
+        members,
+        incomes,
+        budgetItems,
+        contracts,
+        subscriptions,
+        debts,
+        goalsByScope,
+        completedTips,
+        stressParams,
+        quizAnswers,
+        pauseItems
+      ]);
+
+      const triggerCelebration = (title, subtitle) => {
+        setCelebrationToast({ title, subtitle });
+        setTimeout(() => {
+          setCelebrationToast((curr) => (curr?.title === title ? null : curr));
+        }, 4500);
+      };
+
+      const toggleCoachTip = (tipId, rewardText) => {
+        setCompletedTips((prev) => {
+          const exists = prev.includes(tipId);
+          if (!exists) {
+            triggerCelebration('Snyggt steg framåt!', rewardText);
+            return [...prev, tipId];
+          }
+          return prev.filter((id) => id !== tipId);
+        });
+      };
+
+      const quickAdjustBudgetItem = (id, delta) => {
+        setBudgetItems((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? { ...item, amount: Math.max(0, (Number(item.amount) || 0) + delta) }
+              : item
+          )
+        );
+      };
+
+      const toggleContractOptimized = (id) => {
+        setContracts((prev) =>
+          prev.map((c) => {
+            if (c.id !== id) return c;
+            const nextOpt = !c.optimized;
+            if (nextOpt) {
+              const savedYear = Math.max(0, (c.currentMonthly - c.targetMonthly) * 12);
+              triggerCelebration(
+                'Snyggt jobbat!',
+                `Du sänkte dina kostnader med ${formatSEK(savedYear)}/år.`
+              );
+            }
+            return { ...c, optimized: nextOpt };
+          })
+        );
+      };
+
+      const handleRemoveMember = (memberId, action) => {
+        if (action === 'move_to_shared') {
+          setIncomes((prev) => prev.map((i) => (i.scope === memberId ? { ...i, scope: 'shared' } : i)));
+          setBudgetItems((prev) => prev.map((b) => (b.scope === memberId ? { ...b, scope: 'shared' } : b)));
+          setContracts((prev) => prev.map((c) => (c.scope === memberId ? { ...c, scope: 'shared' } : c)));
+          setSubscriptions((prev) => prev.map((s) => (s.scope === memberId ? { ...s, scope: 'shared' } : s)));
+          setDebts((prev) => prev.map((d) => (d.scope === memberId ? { ...d, scope: 'shared' } : d)));
+        } else {
+          setIncomes((prev) => prev.filter((i) => i.scope !== memberId));
+          setBudgetItems((prev) => prev.filter((b) => b.scope !== memberId));
+          setContracts((prev) => prev.filter((c) => c.scope !== memberId));
+          setSubscriptions((prev) => prev.filter((s) => s.scope !== memberId));
+          setDebts((prev) => prev.filter((d) => d.scope !== memberId));
+        }
+        setMembers((prev) => prev.filter((m) => m.id !== memberId));
+        if (viewMode === memberId) setViewMode('shared');
+        setConfirmRemoveMember(null);
+        triggerCelebration('Hushållet uppdaterat', 'Personen har tagits bort.');
+      };
+
+      const handleExportBackup = () => {
+        const payload = { members, incomes, budgetItems, contracts, subscriptions, debts, goalsByScope, stressParams };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `holo-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        triggerCelebration('Säkerhetskopia nedladdad', 'Filen sparades på din enhet.');
+      };
+
+      const handleImportBackup = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const data = JSON.parse(ev.target?.result || '{}');
+            if (Array.isArray(data.members)) setMembers(data.members);
+            if (Array.isArray(data.incomes)) setIncomes(data.incomes);
+            if (Array.isArray(data.budgetItems)) setBudgetItems(data.budgetItems);
+            if (Array.isArray(data.contracts)) setContracts(data.contracts);
+            if (Array.isArray(data.subscriptions)) setSubscriptions(data.subscriptions);
+            if (Array.isArray(data.debts)) setDebts(data.debts);
+            if (data.goalsByScope) setGoalsByScope(data.goalsByScope);
+            if (data.stressParams) setStressParams(data.stressParams);
+            setActiveSheet(null);
+            triggerCelebration('Säkerhetskopia inläst!', 'Alla dina siffror är återställda.');
+          } catch {
+            triggerCelebration('Kunde inte läsa filen', 'Kontrollera att det är en giltig Holo-fil.');
+          } finally {
+            if (fileInputRef.current) fileInputRef.current.value = '';
+          }
+        };
+        reader.readAsText(file);
+      };
+
+      const handleResetToBlank = () => {
+        setIncomes([]);
+        setBudgetItems([]);
+        setContracts([]);
+        setSubscriptions([]);
+        setDebts([]);
+        setGoalsByScope({});
+        setCompletedTips([]);
+        setQuizAnswers({});
+        setPauseItems([]);
+        setStressParams({ bufferSavings: 0, mortgageBalance: 0 });
+        setActiveSheet(null);
+        triggerCelebration('Allt rensat!', 'Nu kan du fylla i dina egna siffror från grunden.');
+      };
+
+      const handleRestoreDemo = () => {
+        setMembers(DEMO_MEMBERS);
+        setIncomes(DEMO_INCOMES);
+        setBudgetItems(DEMO_BUDGET_ITEMS);
+        setContracts([
+          { id: 'c-1', scope: 'shared', category: 'Elavtal', provider: 'Vattenfall Rörligt', currentMonthly: 1250, targetMonthly: 720, optimized: false },
+          { id: 'c-2', scope: 'shared', category: 'Bredband & Nät', provider: 'Telia Fiber 250', currentMonthly: 549, targetMonthly: 349, optimized: false }
+        ]);
+        setSubscriptions([
+          { id: 'sub-1', scope: 'shared', name: 'Bredband kampanjpris', monthlyCost: 349, endDate: getFutureDate(18), noticeDays: 30, reminded: true, paused: false }
+        ]);
+        setDebts([
+          { id: 'd-1', scope: 'shared', name: 'Billån', balance: 118000, interestRate: 6.4, minPayment: 2450 },
+          { id: 'd-2', scope: 'shared', name: 'Kreditkort', balance: 18500, interestRate: 14.9, minPayment: 850 }
+        ]);
+        setGoalsByScope({
+          shared: { selectedMilestoneId: '100k', customGoalName: 'Första hundratusen', customTargetAmount: 100000, currentSaved: 42500 }
+        });
+        setStressParams({ bufferSavings: 45000, mortgageBalance: 2450000 });
+        setViewMode('shared');
+        setActiveSheet(null);
+        triggerCelebration('Exempeldata inläst!', 'Alla demovärden är nu aktiverade.');
+      };
+
+      const activeScopeLabel = useMemo(() => {
+        if (viewMode === 'shared') return 'Hushållet';
+        const found = members.find((m) => m.id === viewMode);
+        return found ? found.name : 'Privat';
+      }, [viewMode, members]);
+
+      const currentIncomes = useMemo(() => incomes.filter((i) => i.scope === viewMode), [incomes, viewMode]);
+      const currentBudgetItems = useMemo(() => budgetItems.filter((b) => b.scope === viewMode), [budgetItems, viewMode]);
+      const currentContracts = useMemo(() => contracts.filter((c) => c.scope === viewMode), [contracts, viewMode]);
+      const currentSubscriptions = useMemo(() => subscriptions.filter((s) => s.scope === viewMode), [subscriptions, viewMode]);
+      const currentDebts = useMemo(() => debts.filter((d) => d.scope === viewMode), [debts, viewMode]);
+
+      const incomeBreakdown = useMemo(() => {
+        let totalGross = 0;
+        let totalNet = 0;
+        let totalTax = 0;
+        currentIncomes.forEach((inc) => {
+          if (inc.isTaxableSalary !== false) {
+            const calc = calculateNetFromTable32(inc.amount);
+            totalGross += calc.gross;
+            totalNet += calc.net;
+            totalTax += calc.tax;
+          } else {
+            const val = Number(inc.amount) || 0;
+            totalGross += val;
+            totalNet += val;
+          }
+        });
+        return { totalGross, totalNet, totalTax };
+      }, [currentIncomes]);
+
+      const totalIncome = incomeBreakdown.totalNet;
+
+      const budgetSummary = useMemo(() => {
+        let fixed = 0;
+        let variable = 0;
+        let savings = 0;
+        currentBudgetItems.forEach((item) => {
+          const amt = Number(item.amount) || 0;
+          if (item.type === 'fixed') fixed += amt;
+          else if (item.type === 'variable') variable += amt;
+          else if (item.type === 'savings') savings += amt;
+        });
+        const totalExpenses = fixed + variable;
+        const totalMonthlySavingCapacity = Math.max(0, totalIncome - totalExpenses);
+        return { fixed, variable, savings, totalExpenses, totalMonthlySavingCapacity };
+      }, [currentBudgetItems, totalIncome]);
+
+      const currentGoalState = useMemo(() => {
+        return (
+          goalsByScope[viewMode] || {
+            selectedMilestoneId: '10k',
+            customGoalName: 'Trygg startbuffert',
+            customTargetAmount: 10000,
+            currentSaved: 0
+          }
+        );
+      }, [goalsByScope, viewMode]);
+
+      const updateCurrentGoalState = (patch) => {
+        setGoalsByScope((prev) => ({
+          ...prev,
+          [viewMode]: { ...currentGoalState, ...patch }
+        }));
+      };
+
+      const goalProgressStats = useMemo(() => {
+        const savedAmt = Math.max(0, Number(currentGoalState.currentSaved) || 0);
+        const targetAmt = Math.max(1, Number(currentGoalState.customTargetAmount) || 10000);
+        const pct = Math.min(100, Math.round((savedAmt / targetAmt) * 100));
+        const remaining = Math.max(0, targetAmt - savedAmt);
+        const monthlyContribution = Math.max(0, budgetSummary.totalMonthlySavingCapacity);
+        const monthsLeft =
+          remaining === 0 ? 0 : monthlyContribution > 0 ? Math.ceil(remaining / monthlyContribution) : null;
+        return { saved: savedAmt, target: targetAmt, pct, remaining, monthlyContribution, monthsLeft };
+      }, [currentGoalState, budgetSummary.totalMonthlySavingCapacity]);
+
+      const effectiveDebts = useMemo(() => {
+        const syncedFromBudget = currentBudgetItems
+          .filter((b) => hasDebtKeyword(b.name) && Number(b.remainingDebt) > 0)
+          .map((b) => ({
+            id: `synced-${b.id}`,
+            scope: b.scope,
+            name: b.name,
+            balance: Number(b.remainingDebt),
+            interestRate: Number(b.interestRate) || 0,
+            minPayment: Math.max(250, Number(b.amount) || 500),
+            isSyncedFromBudget: true
+          }));
+        return [...currentDebts, ...syncedFromBudget];
+      }, [currentDebts, currentBudgetItems]);
+
+      const debtSimulation = useMemo(() => {
+        const totalDebt = effectiveDebts.reduce((sum, d) => sum + (Number(d.balance) || 0), 0);
+        const weightedRate =
+          totalDebt > 0
+            ? effectiveDebts.reduce((sum, d) => sum + (Number(d.balance) || 0) * (Number(d.interestRate) || 0), 0) / totalDebt
+            : 0;
+
+        if (effectiveDebts.length === 0 || totalDebt <= 0) {
+          return { totalDebt: 0, weightedRate: 0, monthsSaved: 0, interestSaved: 0 };
+        }
+
+        const simulatePayoff = (extraMonthly) => {
+          let items = effectiveDebts.map((d) => ({
+            balance: Number(d.balance) || 0,
+            rate: (Number(d.interestRate) || 0) / 100 / 12,
+            minPay: Math.max(100, Number(d.minPayment) || 500)
+          }));
+          items.sort((a, b) => b.rate - a.rate);
+          let months = 0;
+          let totalInterest = 0;
+          while (items.some((i) => i.balance > 0.5) && months < 480) {
+            months++;
+            let extraPool = extraMonthly;
+            items.forEach((item) => {
+              if (item.balance <= 0) return;
+              const interest = item.balance * item.rate;
+              totalInterest += interest;
+              item.balance += interest;
+              const pay = Math.min(item.balance, item.minPay);
+              item.balance -= pay;
+              if (pay < item.minPay) extraPool += item.minPay - pay;
+            });
+            for (let i = 0; i < items.length && extraPool > 0; i++) {
+              if (items[i].balance > 0) {
+                const extraApplied = Math.min(items[i].balance, extraPool);
+                items[i].balance -= extraApplied;
+                extraPool -= extraApplied;
+              }
+            }
+          }
+          return { months, totalInterest: Math.round(totalInterest) };
+        };
+
+        const baseline = simulatePayoff(0);
+        const accelerated = simulatePayoff(extraMonthlyPayment);
+        return {
+          totalDebt,
+          weightedRate: Math.round(weightedRate * 10) / 10,
+          monthsSaved: Math.max(0, baseline.months - accelerated.months),
+          interestSaved: Math.max(0, baseline.totalInterest - accelerated.totalInterest)
+        };
+      }, [effectiveDebts, extraMonthlyPayment]);
+
+      const snowballSavingsSimulation = useMemo(() => {
+        const startPrincipal = Math.max(0, Number(currentGoalState.currentSaved) || 0);
+        const monthly = Math.max(0, Number(snowballMonthlySave) || 0);
+        const years = Math.max(1, Number(snowballYears) || 10);
+        const monthlyRate = Math.max(0, Number(snowballReturnRate) || 0) / 100 / 12;
+        const totalMonths = years * 12;
+        let balance = startPrincipal;
+        for (let m = 0; m < totalMonths; m++) {
+          balance = (balance + monthly) * (1 + monthlyRate);
+        }
+        const totalContributions = startPrincipal + monthly * totalMonths;
+        return {
+          finalBalance: Math.round(balance),
+          totalContributions: Math.round(totalContributions),
+          compoundGrowth: Math.max(0, Math.round(balance - totalContributions))
+        };
+      }, [currentGoalState.currentSaved, snowballMonthlySave, snowballYears, snowballReturnRate]);
+
+      const savingsStats = useMemo(() => {
+        const potentialContractMonthly = currentContracts.reduce((sum, c) => {
+          if (c.optimized) return sum;
+          return sum + Math.max(0, (Number(c.currentMonthly) || 0) - (Number(c.targetMonthly) || 0));
+        }, 0);
+        const savedAlreadyYearly = currentContracts.reduce((sum, c) => {
+          if (!c.optimized) return sum;
+          return sum + Math.max(0, (Number(c.currentMonthly) || 0) - (Number(c.targetMonthly) || 0)) * 12;
+        }, 0);
+        return { potentialContractMonthly, savedAlreadyYearly };
+      }, [currentContracts]);
+
+      const stressImpact = useMemo(() => {
+        const mortgage = Number(stressParams.mortgageBalance) || 0;
+        const buffer = Number(stressParams.bufferSavings) || 0;
+        const extraInterestMonthly = Math.round((mortgage * (rateHike / 100)) / 12);
+        const incomeLossMonthly = Math.round(totalIncome * (incomeDropPercent / 100));
+        const totalMonthlyStress = extraInterestMonthly + Number(extraUtilitiesCost) + incomeLossMonthly;
+        const netMonthlyAfterStress = budgetSummary.totalMonthlySavingCapacity - totalMonthlyStress;
+        const monthlyShortfall = Math.max(0, -netMonthlyAfterStress);
+        const bufferMonths = monthlyShortfall > 0 ? Math.round((buffer / monthlyShortfall) * 10) / 10 : 99;
+        return { extraInterestMonthly, incomeLossMonthly, totalMonthlyStress, netMonthlyAfterStress, bufferMonths };
+      }, [stressParams, rateHike, extraUtilitiesCost, incomeDropPercent, totalIncome, budgetSummary.totalMonthlySavingCapacity]);
+
+      const openDealsFromBudget = (category = 'Alla') => {
+        setSelectedDealCategory(category === 'all' ? 'Alla' : category);
+        setActiveTab('budget');
+        setEconomySubTab('savings');
+        setSavingsSubTab('deals');
+      };
+
+      const applyMarketOffer = (offer) => {
+        const currentBaseline = offer.monthlyPrice + 150;
+        setContracts((prev) => {
+          const idx = prev.findIndex((c) => c.scope === viewMode && c.category === offer.category);
+          if (idx >= 0) {
+            const updated = [...prev];
+            updated[idx] = { ...updated[idx], provider: offer.provider, targetMonthly: offer.monthlyPrice, optimized: true };
+            return updated;
+          }
+          return [
+            ...prev,
+            { id: createId('c'), scope: viewMode, category: offer.category, provider: offer.provider, currentMonthly: currentBaseline, targetMonthly: offer.monthlyPrice, optimized: true }
+          ];
+        });
+        triggerCelebration(`Bytte till ${offer.provider}!`, 'Avtalet är sparat i dina fasta kostnader.');
+      };
+
+      // TEMA: KORALL & PERSIKA
+      const t = darkMode
+        ? {
+            outerBg: 'bg-[#1D1514]',
+            screenBg: 'bg-[#1D1514] text-[#FAF2EF]',
+            headerBg: 'bg-[#1D1514]/95 border-[#382724]',
+            card: 'bg-[#261C1A] border-[#3D2A26]',
+            cardElevated: 'bg-[#302320] border-[#4A332E]',
+            textPrimary: 'text-[#FAF2EF]',
+            textSecondary: 'text-[#E3C8C0]',
+            textMuted: 'text-[#B59288]',
+            primaryBg: 'bg-[#F49580] text-[#1D1514] hover:bg-[#F7AA99]',
+            primaryText: 'text-[#F49580]',
+            primarySoft: 'bg-[#38211C] text-[#F49580] border-[#59352D]',
+            goldSoft: 'bg-[#3B2821] text-[#F8BCA3] border-[#5E3E33]',
+            inputBg: 'bg-[#1D1514] border-[#4A332E] text-[#FAF2EF] focus:border-[#F49580]',
+            navBg: 'bg-[#1D1514]/95 border-[#382724]'
+          }
+        : {
+            outerBg: 'bg-[#FDF4F0]',
+            screenBg: 'bg-[#FDF4F0] text-[#36221E]',
+            headerBg: 'bg-[#FDF4F0]/95 border-[#EED3CA]',
+            card: 'bg-[#FFFBF9] border-[#EED3CA]',
+            cardElevated: 'bg-[#FCEFE9] border-[#E8C5B9]',
+            textPrimary: 'text-[#36221E]',
+            textSecondary: 'text-[#6E4A42]',
+            textMuted: 'text-[#9C7369]',
+            primaryBg: 'bg-[#E2725B] text-white hover:bg-[#D16049]',
+            primaryText: 'text-[#C8533D]',
+            primarySoft: 'bg-[#FCEAE5] text-[#A83E2B] border-[#F2C9BE]',
+            goldSoft: 'bg-[#FDF0EC] text-[#A65B3F] border-[#F4D3C6]',
+            inputBg: 'bg-[#FFFBF9] border-[#EED3CA] text-[#36221E] focus:border-[#E2725B]',
+            navBg: 'bg-[#FFFBF9]/95 border-[#EED3CA]'
+          };
+
+      // --- VYER ---
+      const renderHomeTab = () => {
+        const upcomingSubs = [...currentSubscriptions]
+          .filter((s) => !s.paused)
+          .sort((a, b) => daysUntil(a.endDate) - daysUntil(b.endDate))
+          .slice(0, 2);
+
+        const coachMissions = [
+          {
+            id: 'mission-goal',
+            label: 'Välj en sparmålsnivå (10k–5m)',
+            reward: 'Ett tydligt mål gör sparandet 3x roligare!',
+            action: () => { setActiveTab('budget'); setEconomySubTab('savings'); setSavingsSubTab('goals'); }
+          },
+          {
+            id: 'mission-deal',
+            label: 'Jämför ett fast avtal (el, mobil eller nät)',
+            reward: 'Små sänkningar varje månad ger tusenlappar per år!',
+            action: () => openDealsFromBudget('all')
+          },
+          {
+            id: 'mission-snowball',
+            label: 'Testa Snöboll & Lavin i Ekonomi',
+            reward: 'Se hur små extra belopp växer över tid!',
+            action: () => { setActiveTab('budget'); setEconomySubTab('debts'); }
+          }
+        ];
+
+        return (
+          <div className="space-y-4">
+            <div className={`p-3.5 rounded-3xl border flex items-start gap-3 ${t.primarySoft}`}>
+              <div className="h-8 w-8 rounded-2xl bg-[#E2725B] text-white flex items-center justify-center shrink-0 mt-0.5">
+                <Icon name="sparkles" className="h-4 w-4" />
+              </div>
+              <div className="space-y-1.5 flex-1">
+                <p className="font-extrabold text-xs">
+                  {currentIncomes.length === 0 && currentBudgetItems.length === 0
+                    ? 'Välkommen till Holo! Börja med dina siffror'
+                    : budgetSummary.totalMonthlySavingCapacity > 0
+                    ? `Härligt! Du har ${formatSEK(budgetSummary.totalMonthlySavingCapacity)}/mån i positivt utrymme.`
+                    : 'Ditt konto är redo – fyll i dina inkomster och utgifter.'}
+                </p>
+                <p className="text-[11px] opacity-90 leading-relaxed">
+                  {currentIncomes.length === 0 && currentBudgetItems.length === 0
+                    ? 'Lägg till din lön före skatt så räknar appen automatiskt ut nettolönen enligt Skattetabell 32.'
+                    : 'Alla små justeringar räknas. Klicka på valfritt kort nedan för att finjustera.'}
+                </p>
+                {currentIncomes.length === 0 && (
+                  <div className="pt-1 flex gap-2">
+                    <button
+                      onClick={() => { setActiveTab('budget'); setEconomySubTab('budget'); setEditingItem(null); setActiveSheet('income'); }}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${t.primaryBg}`}
+                    >
+                      + Lägg till lön
+                    </button>
+                    <button
+                      onClick={() => setActiveSheet('household')}
+                      className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer ${t.card} ${t.textPrimary}`}
+                    >
+                      + Lägg till person
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                onClick={() => { setActiveTab('budget'); setEconomySubTab('budget'); }}
+                className={`p-3.5 rounded-3xl border space-y-1 text-left transition hover:scale-[1.01] cursor-pointer ${t.card}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-[10px] font-bold uppercase tracking-wider ${t.textMuted}`}>Lön / månad</span>
+                  <Icon name="chevron-right" className={`h-3 w-3 ${t.textMuted}`} />
+                </div>
+                <p className={`text-lg font-extrabold leading-tight ${t.primaryText}`}>{formatSEK(totalIncome)}</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>Efter skatt • Före: {formatSEK(incomeBreakdown.totalGross)}</p>
+              </button>
+
+              <button
+                onClick={() => { setActiveTab('budget'); setEconomySubTab('budget'); }}
+                className={`p-3.5 rounded-3xl border space-y-1 text-left transition hover:scale-[1.01] cursor-pointer ${t.card}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-[10px] font-bold uppercase tracking-wider ${t.textMuted}`}>Totala utgifter</span>
+                  <Icon name="chevron-right" className={`h-3 w-3 ${t.textMuted}`} />
+                </div>
+                <p className={`text-lg font-extrabold leading-tight ${t.textPrimary}`}>{formatSEK(budgetSummary.totalExpenses)}</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>Per månad ({viewMode === 'shared' ? 'hushåll' : 'ensam'})</p>
+              </button>
+
+              <button
+                onClick={() => { setActiveTab('budget'); setEconomySubTab('savings'); setSavingsSubTab('goals'); }}
+                className={`p-3.5 rounded-3xl border space-y-1 text-left transition hover:scale-[1.01] cursor-pointer ${t.card}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-[10px] font-bold uppercase tracking-wider ${t.textMuted}`}>Totala besparingar</span>
+                  <Icon name="chevron-right" className={`h-3 w-3 ${t.textMuted}`} />
+                </div>
+                <p className={`text-lg font-extrabold leading-tight ${t.primaryText}`}>{formatSEK(goalProgressStats.saved)}</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>+{formatSEK(budgetSummary.totalMonthlySavingCapacity)}/mån i utrymme</p>
+              </button>
+
+              <button
+                onClick={() => { setActiveTab('budget'); setEconomySubTab('debts'); }}
+                className={`p-3.5 rounded-3xl border space-y-1 text-left transition hover:scale-[1.01] cursor-pointer ${t.card}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-[10px] font-bold uppercase tracking-wider ${t.textMuted}`}>Totala skulder</span>
+                  <Icon name="chevron-right" className={`h-3 w-3 ${t.textMuted}`} />
+                </div>
+                <p className={`text-lg font-extrabold leading-tight ${t.textPrimary}`}>{formatSEK(debtSimulation.totalDebt)}</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>{effectiveDebts.length} aktiva lån/krediter</p>
+              </button>
+            </div>
+
+            <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className={`p-1.5 rounded-xl border ${t.primarySoft}`}>
+                    <Icon name="target" className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className={`font-bold text-xs ${t.textPrimary}`}>Sparmål: {currentGoalState.customGoalName}</h2>
+                    <p className={`text-[10px] ${t.textMuted}`}>Mål: {formatSEK(goalProgressStats.target)}</p>
+                  </div>
+                </div>
+                <span className={`text-xs font-extrabold ${t.primaryText}`}>{goalProgressStats.pct} %</span>
+              </div>
+
+              <div className="h-2.5 w-full rounded-full overflow-hidden bg-[#EED3CA]/60">
+                <div style={{ width: `${goalProgressStats.pct}%` }} className="h-full rounded-full bg-[#E2725B] transition-all duration-300" />
+              </div>
+
+              <div className="flex items-center justify-between text-[11px]">
+                <span className={t.textSecondary}>Sparat: <strong>{formatSEK(goalProgressStats.saved)}</strong></span>
+                <span className={`font-bold ${t.primaryText}`}>Kvar: {formatSEK(goalProgressStats.remaining)}</span>
+              </div>
+
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                {SAVINGS_MILESTONES.map((m) => {
+                  const isSelected = currentGoalState.selectedMilestoneId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => updateCurrentGoalState({ selectedMilestoneId: m.id, customGoalName: m.title, customTargetAmount: m.amount })}
+                      className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border whitespace-nowrap cursor-pointer ${isSelected ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={`p-4 rounded-3xl border space-y-2.5 ${t.card}`}>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Icon name="calendar" className={`h-4 w-4 ${t.primaryText}`} />
+                  <h3 className={`font-bold text-xs ${t.textPrimary}`}>Kommande avtalsdatum</h3>
+                </div>
+                <button
+                  onClick={() => { setActiveTab('budget'); setEconomySubTab('savings'); setSavingsSubTab('calendar'); }}
+                  className={`text-[11px] font-bold cursor-pointer ${t.primaryText}`}
+                >
+                  Visa alla →
+                </button>
+              </div>
+              {upcomingSubs.length === 0 ? (
+                <p className={`text-xs ${t.textMuted}`}>Inga kommande avtalsdatum inlagda.</p>
+              ) : (
+                upcomingSubs.map((sub) => (
+                  <div key={sub.id} className={`p-2.5 rounded-2xl border flex items-center justify-between ${t.cardElevated}`}>
+                    <div>
+                      <p className={`font-bold text-xs ${t.textPrimary}`}>{sub.name}</p>
+                      <p className={`text-[10px] ${t.textMuted}`}>Löper ut {sub.endDate} ({formatSEK(sub.monthlyCost)}/mån)</p>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border ${t.goldSoft}`}>
+                      {daysUntil(sub.endDate) >= 0 ? `${daysUntil(sub.endDate)} d` : 'Utgången'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className={`p-4 rounded-3xl border space-y-2.5 ${t.goldSoft}`}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-extrabold text-xs">Jämför & sänk fasta avtal</h3>
+                  <p className="text-[11px] opacity-90 mt-0.5 leading-relaxed">
+                    Se aktuella priser för elavtal, mobilabonnemang, bredband och försäkringar – och sänk månadskostnaden med ett tryck.
+                  </p>
+                </div>
+                <Icon name="scissors" className="h-4 w-4 shrink-0 mt-0.5" />
+              </div>
+              <button
+                onClick={() => openDealsFromBudget('all')}
+                className={`w-full py-2.5 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${t.primaryBg}`}
+              >
+                <span>Öppna jämförelsesidan</span>
+                <Icon name="chevron-right" className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className={`p-4 rounded-3xl border space-y-2.5 ${t.card}`}>
+              <div className="flex items-center justify-between">
+                <h3 className={`font-bold text-xs ${t.textPrimary}`}>Dagens små ekonomi-steg</h3>
+                <span className={`text-[10px] font-bold ${t.primaryText}`}>{completedTips.length}/{coachMissions.length} klara</span>
+              </div>
+              <div className="space-y-1.5">
+                {coachMissions.map((m) => {
+                  const done = completedTips.includes(m.id);
+                  return (
+                    <div key={m.id} className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 ${t.cardElevated}`}>
+                      <button onClick={() => toggleCoachTip(m.id, m.reward)} className="flex items-center gap-2 text-left flex-1 cursor-pointer">
+                        <Icon name="check-circle-2" className={`h-4 w-4 shrink-0 ${done ? t.primaryText : t.textMuted}`} />
+                        <span className={`text-[11px] font-semibold ${done ? 'line-through opacity-60' : t.textPrimary}`}>{m.label}</span>
+                      </button>
+                      <button onClick={m.action} className={`text-[10px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${t.card} ${t.primaryText}`}>Gå</button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      };
+
+      const renderAdvancedDashboard = () => {
+        const netWorth = goalProgressStats.saved - debtSimulation.totalDebt;
+        const savingsRate = totalIncome > 0 ? Math.round((budgetSummary.totalMonthlySavingCapacity / totalIncome) * 100) : 0;
+        const effectiveTaxPct = incomeBreakdown.totalGross > 0 ? Math.round((incomeBreakdown.totalTax / incomeBreakdown.totalGross) * 1000) / 10 : 0;
+
+        return (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between px-1">
+              <div>
+                <span className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider border ${t.goldSoft}`}>Holo Avancerad • Pro-vy</span>
+                <h1 className={`text-base font-extrabold mt-1 ${t.textPrimary}`}>Avancerad analys • {activeScopeLabel}</h1>
+              </div>
+              <button onClick={() => setIsAdvancedMode(false)} className={`px-2.5 py-1.5 rounded-xl border text-[10px] font-bold cursor-pointer ${t.cardElevated} ${t.textSecondary}`}>Enkel vy</button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className={`p-3.5 rounded-3xl border space-y-1 ${t.card}`}>
+                <span className={`text-[10px] font-bold uppercase ${t.textMuted}`}>Nettoförmögenhet</span>
+                <p className={`text-base font-extrabold ${t.primaryText}`}>{formatSEK(netWorth)}</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>Sparande minus skulder</p>
+              </div>
+              <div className={`p-3.5 rounded-3xl border space-y-1 ${t.card}`}>
+                <span className={`text-[10px] font-bold uppercase ${t.textMuted}`}>Sparkvot</span>
+                <p className={`text-base font-extrabold ${t.textPrimary}`}>{savingsRate} %</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>{formatSEK(budgetSummary.totalMonthlySavingCapacity)}/mån</p>
+              </div>
+              <div className={`p-3.5 rounded-3xl border space-y-1 ${t.card}`}>
+                <span className={`text-[10px] font-bold uppercase ${t.textMuted}`}>Skatt (Tab. 32)</span>
+                <p className={`text-base font-extrabold ${t.textPrimary}`}>{effectiveTaxPct} %</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>-{formatSEK(incomeBreakdown.totalTax)}/mån</p>
+              </div>
+              <div className={`p-3.5 rounded-3xl border space-y-1 ${t.card}`}>
+                <span className={`text-[10px] font-bold uppercase ${t.textMuted}`}>Snittränta</span>
+                <p className={`text-base font-extrabold ${t.textPrimary}`}>{debtSimulation.weightedRate} %</p>
+                <p className={`text-[10px] ${t.textSecondary}`}>Skuld: {formatSEK(debtSimulation.totalDebt)}</p>
+              </div>
+            </div>
+          </div>
+        );
+      };
+
+      const renderEconomyHub = () => {
+        const base = Math.max(1, totalIncome);
+        const fixedPct = Math.min(100, Math.round((budgetSummary.fixed / base) * 100));
+        const variablePct = Math.min(100 - fixedPct, Math.round((budgetSummary.variable / base) * 100));
+        const savingsPct = Math.min(100 - fixedPct - variablePct, Math.round((budgetSummary.savings / base) * 100));
+        const filteredItems = budgetFilter === 'all' ? currentBudgetItems : currentBudgetItems.filter((item) => item.type === budgetFilter);
+        const filteredOffers = MARKET_OFFERS.filter((offer) => {
+          if (selectedDealCategory !== 'Alla' && offer.category !== selectedDealCategory) return false;
+          if (onlyNoBinding && offer.bindingMonths > 0) return false;
+          return true;
+        });
+
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl border bg-[#E2725B]/10">
+              {[
+                { id: 'budget', label: 'Budget', icon: 'wallet' },
+                { id: 'savings', label: 'Spara', icon: 'piggy-bank' },
+                { id: 'debts', label: 'Lån', icon: 'trending-down' }
+              ].map((sec) => (
+                <button
+                  key={sec.id}
+                  onClick={() => setEconomySubTab(sec.id)}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    economySubTab === sec.id ? `${t.card} ${t.primaryText} shadow-2xs` : t.textMuted
+                  }`}
+                >
+                  <Icon name={sec.icon} className="h-3.5 w-3.5" />
+                  <span>{sec.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {economySubTab === 'budget' && (
+              <div className="space-y-4">
+                <div className={`p-4 rounded-3xl border space-y-2.5 ${t.card}`}>
+                  <div className="flex items-center justify-between">
+                    <h2 className={`font-extrabold text-xs ${t.textPrimary}`}>Månadens fördelning ({activeScopeLabel})</h2>
+                    <span className={`text-[11px] font-bold ${t.primaryText}`}>{totalIncome > 0 ? `${fixedPct + variablePct}% använt` : 'Lägg till inkomst'}</span>
+                  </div>
+                  <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#EED3CA]/50">
+                    <div style={{ width: `${fixedPct}%` }} className="bg-[#E2725B]" />
+                    <div style={{ width: `${variablePct}%` }} className="bg-[#F0A484]" />
+                    <div style={{ width: `${savingsPct}%` }} className="bg-[#C8533D]" />
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                    <div className={`p-2 rounded-xl border ${t.cardElevated}`}>
+                      <span className={`block ${t.textMuted}`}>Fasta ({fixedPct}%)</span>
+                      <strong className={t.textPrimary}>{formatSEK(budgetSummary.fixed)}</strong>
+                    </div>
+                    <div className={`p-2 rounded-xl border ${t.cardElevated}`}>
+                      <span className={`block ${t.textMuted}`}>Rörliga ({variablePct}%)</span>
+                      <strong className={t.textPrimary}>{formatSEK(budgetSummary.variable)}</strong>
+                    </div>
+                    <div className={`p-2 rounded-xl border ${t.primarySoft}`}>
+                      <span className="block opacity-80">Sparutrymme</span>
+                      <strong>{formatSEK(budgetSummary.totalMonthlySavingCapacity)}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>Inkomster • {activeScopeLabel}</h2>
+                      <p className={`text-[10px] ${t.textMuted}`}>Netto: {formatSEK(totalIncome)}/mån (Skattetabell 32)</p>
+                    </div>
+                    <button onClick={() => { setEditingItem(null); setActiveSheet('income'); }} className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer ${t.primaryBg}`}>
+                      <Icon name="plus" className="h-3.5 w-3.5" /> Inkomst
+                    </button>
+                  </div>
+                  {currentIncomes.length === 0 ? (
+                    <p className={`text-xs ${t.textMuted}`}>Inga inkomster tillagda ännu.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {currentIncomes.map((inc) => {
+                        const isSalary = inc.isTaxableSalary !== false;
+                        const calc = isSalary ? calculateNetFromTable32(inc.amount) : { gross: inc.amount, net: inc.amount, tax: 0 };
+                        return (
+                          <div key={inc.id} className={`p-3 rounded-2xl border flex items-center justify-between ${t.cardElevated}`}>
+                            <div>
+                              <p className={`font-bold text-xs ${t.textPrimary}`}>{inc.name}</p>
+                              <p className={`text-[10px] ${t.textMuted}`}>
+                                {isSalary ? `Före skatt: ${formatSEK(calc.gross)} • Skatt: -${formatSEK(calc.tax)}` : 'Skattefri / Nettoinkomst'}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`font-extrabold text-xs ${t.primaryText}`}>{formatSEK(calc.net)}</span>
+                              <button onClick={() => { setEditingItem(inc); setActiveSheet('income'); }} className={t.textMuted}><Icon name="pencil" className="h-3.5 w-3.5" /></button>
+                              <button onClick={() => setIncomes((prev) => prev.filter((i) => i.id !== inc.id))} className={t.textMuted}><Icon name="trash-2" className="h-3.5 w-3.5" /></button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>Utgifter & Sparande</h2>
+                      <p className={`text-[10px] ${t.textMuted}`}>Utgifter: {formatSEK(budgetSummary.totalExpenses)}/mån</p>
+                    </div>
+                    <button onClick={() => { setEditingItem(null); setActiveSheet('budget'); }} className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer ${t.primaryBg}`}>
+                      <Icon name="plus" className="h-3.5 w-3.5" /> Utgift
+                    </button>
+                  </div>
+
+                  <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                    {[{ id: 'all', label: 'Alla' }, { id: 'fixed', label: 'Fasta' }, { id: 'variable', label: 'Rörliga' }, { id: 'savings', label: 'Sparande' }].map((f) => (
+                      <button key={f.id} onClick={() => setBudgetFilter(f.id)} className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border cursor-pointer ${budgetFilter === f.id ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {filteredItems.length === 0 ? (
+                    <p className={`text-xs ${t.textMuted}`}>Inga poster i denna kategori.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {filteredItems.map((item) => (
+                        <div key={item.id} className={`p-3 rounded-2xl border space-y-2 ${t.cardElevated}`}>
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <p className={`font-bold text-xs ${t.textPrimary}`}>{item.name}</p>
+                                {hasDebtKeyword(item.name) && Number(item.interestRate) > 0 && (
+                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${t.goldSoft}`}>{item.interestRate} % ränta</span>
+                                )}
+                              </div>
+                              <p className={`text-[10px] ${t.textMuted}`}>{item.type === 'fixed' ? 'Fast utgift' : item.type === 'variable' ? 'Rörlig utgift' : 'Sparande'}</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`font-extrabold text-xs ${t.textPrimary}`}>{formatSEK(item.amount)}</span>
+                              <button onClick={() => { setEditingItem(item); setActiveSheet('budget'); }} className={t.textMuted}><Icon name="pencil" className="h-3.5 w-3.5" /></button>
+                              <button onClick={() => setBudgetItems((prev) => prev.filter((b) => b.id !== item.id))} className={t.textMuted}><Icon name="trash-2" className="h-3.5 w-3.5" /></button>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between pt-1 border-t border-current/10">
+                            <div className="flex items-center gap-1">
+                              <button onClick={() => quickAdjustBudgetItem(item.id, -250)} className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer ${t.card} ${t.textSecondary}`}>-250 kr</button>
+                              <button onClick={() => quickAdjustBudgetItem(item.id, 250)} className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer ${t.card} ${t.textSecondary}`}>+250 kr</button>
+                            </div>
+                            {item.type === 'fixed' && !hasDebtKeyword(item.name) && (
+                              <button onClick={() => openDealsFromBudget('all')} className={`text-[10px] font-bold cursor-pointer ${t.primaryText}`}>Jämför pris →</button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className={`p-3.5 rounded-2xl border space-y-2 ${t.primarySoft}`}>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold">Total inkomst (netto):</span>
+                      <span className="font-extrabold">{formatSEK(totalIncome)}/mån</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold">Totala utgifter:</span>
+                      <span className="font-extrabold">{formatSEK(budgetSummary.totalExpenses)}/mån</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs pt-1.5 border-t border-current/15">
+                      <span className="font-extrabold">Kvarvarande utrymme:</span>
+                      <span className="font-extrabold">{formatSEK(totalIncome - budgetSummary.totalExpenses)}/mån</span>
+                    </div>
+                    <p className="text-[10px] opacity-85 leading-relaxed pt-0.5">
+                      Datakälla: Beräknat på {currentIncomes.length} inkomstposter (före skatt {formatSEK(incomeBreakdown.totalGross)}) och {currentBudgetItems.length} utgiftsposter.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {economySubTab === 'savings' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl border bg-[#E2725B]/10">
+                  {[{ id: 'goals', label: 'Sparmål' }, { id: 'deals', label: 'Prisförslag' }, { id: 'contracts', label: 'Avtal' }, { id: 'calendar', label: 'Kalender' }].map((sub) => (
+                    <button key={sub.id} onClick={() => setSavingsSubTab(sub.id)} className={`py-2 rounded-xl text-[11px] font-bold cursor-pointer ${savingsSubTab === sub.id ? `${t.card} ${t.primaryText} shadow-2xs` : t.textMuted}`}>
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+
+                {savingsSubTab === 'goals' && (
+                  <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>{currentGoalState.customGoalName}</h2>
+                        <p className={`text-[10px] ${t.textMuted}`}>Milstolpe: {formatSEK(goalProgressStats.target)}</p>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold border ${t.primarySoft}`}>{goalProgressStats.pct} %</span>
+                    </div>
+                    <div className="h-3 w-full rounded-full overflow-hidden bg-[#EED3CA]/60">
+                      <div style={{ width: `${goalProgressStats.pct}%` }} className="h-full rounded-full bg-[#E2725B]" />
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {SAVINGS_MILESTONES.map((m) => (
+                        <button
+                          key={m.id}
+                          onClick={() => updateCurrentGoalState({ selectedMilestoneId: m.id, customGoalName: m.title, customTargetAmount: m.amount })}
+                          className={`py-2 rounded-xl text-xs font-extrabold border cursor-pointer ${currentGoalState.selectedMilestoneId === m.id ? t.primaryBg : `${t.cardElevated} ${t.textPrimary}`}`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="space-y-1">
+                      <label className={`text-[10px] font-bold uppercase ${t.textMuted}`}>Nuvarande sparande (kr)</label>
+                      <input type="number" min="0" value={currentGoalState.currentSaved} onChange={(e) => updateCurrentGoalState({ currentSaved: Math.max(0, Number(e.target.value)) })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-bold ${t.inputBg}`} />
+                    </div>
+                  </div>
+                )}
+
+                {savingsSubTab === 'deals' && (
+                  <div className="space-y-3">
+                    <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                      {DEAL_CATEGORIES.map((cat) => (
+                        <button key={cat} onClick={() => setSelectedDealCategory(cat)} className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border whitespace-nowrap cursor-pointer ${selectedDealCategory === cat ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                    {filteredOffers.map((offer) => (
+                      <div key={offer.id} className={`p-4 rounded-3xl border space-y-2.5 ${t.card}`}>
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <span className={`px-2 py-0.5 rounded-lg text-[9px] font-bold border ${t.goldSoft}`}>{offer.category} • {offer.badge}</span>
+                            <h3 className={`font-extrabold text-sm mt-1 ${t.textPrimary}`}>{offer.provider}</h3>
+                            <p className={`text-[11px] ${t.textSecondary}`}>{offer.planName}</p>
+                          </div>
+                          <p className={`font-extrabold text-base ${t.primaryText}`}>{formatSEK(offer.monthlyPrice)}/mån</p>
+                        </div>
+                        <button onClick={() => applyMarketOffer(offer)} className={`w-full py-2.5 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Välj {offer.provider}</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {savingsSubTab === 'contracts' && (
+                  <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                    <div className="flex items-center justify-between">
+                      <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>Mina fasta avtal</h2>
+                      <button onClick={() => { setEditingItem(null); setActiveSheet('contract'); }} className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer ${t.primaryBg}`}>
+                        <Icon name="plus" className="h-3.5 w-3.5" /> Avtal
+                      </button>
+                    </div>
+                    {currentContracts.length === 0 ? <p className={`text-xs ${t.textMuted}`}>Inga avtal tillagda ännu.</p> : currentContracts.map((c) => (
+                      <div key={c.id} className={`p-3 rounded-2xl border space-y-2 ${t.cardElevated}`}>
+                        <p className={`font-bold text-xs ${t.textPrimary}`}>{c.provider} ({c.category})</p>
+                        <button onClick={() => toggleContractOptimized(c.id)} className={`w-full py-2 rounded-xl text-xs font-bold border cursor-pointer ${c.optimized ? t.primarySoft : t.primaryBg}`}>
+                          {c.optimized ? '✓ Sänkt & optimerat' : 'Markera som sänkt'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {savingsSubTab === 'calendar' && (
+                  <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                    <div className="flex items-center justify-between">
+                      <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>Avtalskalender</h2>
+                      <button onClick={() => { setEditingItem(null); setActiveSheet('subscription'); }} className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer ${t.primaryBg}`}>
+                        <Icon name="plus" className="h-3.5 w-3.5" /> Nytt datum
+                      </button>
+                    </div>
+                    {currentSubscriptions.length === 0 ? <p className={`text-xs ${t.textMuted}`}>Inga datum inlagda ännu.</p> : currentSubscriptions.map((sub) => (
+                      <div key={sub.id} className={`p-3 rounded-2xl border flex items-center justify-between ${t.cardElevated}`}>
+                        <div>
+                          <p className={`font-bold text-xs ${t.textPrimary}`}>{sub.name}</p>
+                          <p className={`text-[10px] ${t.textMuted}`}>Löper ut: {sub.endDate} ({daysUntil(sub.endDate)} d kvar)</p>
+                        </div>
+                        <span className={`font-extrabold text-xs ${t.primaryText}`}>{formatSEK(sub.monthlyCost)}/mån</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {economySubTab === 'debts' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl border bg-[#E2725B]/10">
+                  <button onClick={() => setDebtStrategy('avalanche')} className={`py-2 rounded-xl text-xs font-bold cursor-pointer ${debtStrategy === 'avalanche' ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Lavin (Amortering)</button>
+                  <button onClick={() => setDebtStrategy('snowball')} className={`py-2 rounded-xl text-xs font-bold cursor-pointer ${debtStrategy === 'snowball' ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Snöboll (Sparande)</button>
+                </div>
+
+                {debtStrategy === 'avalanche' ? (
+                  <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                    <div className="flex items-center justify-between">
+                      <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>Lavin-simulator</h2>
+                      <button onClick={() => { setEditingItem(null); setActiveSheet('debt'); }} className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer ${t.primaryBg}`}>
+                        <Icon name="plus" className="h-3.5 w-3.5" /> Lån
+                      </button>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs font-bold">
+                        <span>Extra amortering / månad:</span>
+                        <span className={t.primaryText}>{formatSEK(extraMonthlyPayment)}</span>
+                      </div>
+                      <input type="range" min="0" max="10000" step="250" value={extraMonthlyPayment} onChange={(e) => setExtraMonthlyPayment(Number(e.target.value))} className="w-full accent-[#E2725B]" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className={`p-3 rounded-2xl border ${t.primarySoft}`}>
+                        <span className="text-[10px] font-bold block">Skuldfri tidigare</span>
+                        <strong className="text-base font-extrabold">{debtSimulation.monthsSaved} månader</strong>
+                      </div>
+                      <div className={`p-3 rounded-2xl border ${t.goldSoft}`}>
+                        <span className="text-[10px] font-bold block">Sparad ränta</span>
+                        <strong className="text-base font-extrabold">{formatSEK(debtSimulation.interestSaved)}</strong>
+                      </div>
+                    </div>
+                    {effectiveDebts.map((d) => (
+                      <div key={d.id} className={`p-3 rounded-2xl border flex items-center justify-between ${t.cardElevated}`}>
+                        <div>
+                          <p className={`font-bold text-xs ${t.textPrimary}`}>{d.name}</p>
+                          <p className={`text-[10px] ${t.textMuted}`}>Ränta: {d.interestRate} %</p>
+                        </div>
+                        <span className={`font-extrabold text-xs ${t.textPrimary}`}>{formatSEK(d.balance)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                    <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>Snöbollseffekten för sparande</h2>
+                    <div>
+                      <div className="flex justify-between text-xs font-bold"><span>Månadssparande:</span><span className={t.primaryText}>{formatSEK(snowballMonthlySave)}</span></div>
+                      <input type="range" min="500" max="20000" step="500" value={snowballMonthlySave} onChange={(e) => setSnowballMonthlySave(Number(e.target.value))} className="w-full accent-[#E2725B]" />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs font-bold"><span>Tidshorisont:</span><span className={t.primaryText}>{snowballYears} år</span></div>
+                      <input type="range" min="1" max="30" step="1" value={snowballYears} onChange={(e) => setSnowballYears(Number(e.target.value))} className="w-full accent-[#E2725B]" />
+                    </div>
+                    <div className={`p-4 rounded-2xl border space-y-1 ${t.primarySoft}`}>
+                      <span className="text-[10px] font-bold uppercase block">Kapital efter {snowballYears} år</span>
+                      <p className="text-2xl font-extrabold">{formatSEK(snowballSavingsSimulation.finalBalance)}</p>
+                      <p className="text-[11px]">Snöbollseffekt (avkastning): +{formatSEK(snowballSavingsSimulation.compoundGrowth)}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      };
+
+      const renderLearnTab = () => {
+        const correctCount = WEEKLY_QUIZ_QUESTIONS.filter((q) => quizAnswers[q.id] === q.correctIndex).length;
+        const hourlyNetWage = totalIncome > 0 ? Math.max(1, Math.round(totalIncome / 160)) : 200;
+        const filteredGuides = econFilter === 'Alla' ? ECON_GUIDES : ECON_GUIDES.filter((g) => g.type === econFilter);
+
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl border bg-[#E2725B]/10">
+              {[
+                { id: 'quiz', label: 'Veckans Quiz', icon: 'help-circle' },
+                { id: 'pause', label: 'Tänk efter', icon: 'pause-circle' },
+                { id: 'guides', label: 'Utbildning', icon: 'book-open' }
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  onClick={() => setLearnSubTab(sub.id)}
+                  className={`py-2 px-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                    learnSubTab === sub.id ? `${t.card} ${t.primaryText} shadow-2xs` : t.textMuted
+                  }`}
+                >
+                  <Icon name={sub.icon} className="h-3.5 w-3.5" />
+                  <span>{sub.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {learnSubTab === 'quiz' && (
+              <div className="space-y-3">
+                <div className={`p-4 rounded-3xl border flex items-center justify-between ${t.primarySoft}`}>
+                  <div>
+                    <h2 className="font-extrabold text-sm">Veckans ekonomiquiz</h2>
+                    <p className="text-[11px] opacity-90">Testa dina kunskaper – helt utan pekpinnar</p>
+                  </div>
+                  <span className="px-3 py-1.5 rounded-2xl text-xs font-extrabold bg-white/80 text-[#A83E2B]">{correctCount}/{WEEKLY_QUIZ_QUESTIONS.length} rätt</span>
+                </div>
+                {WEEKLY_QUIZ_QUESTIONS.map((q, idx) => {
+                  const chosen = quizAnswers[q.id];
+                  const isAnswered = chosen !== undefined;
+                  return (
+                    <div key={q.id} className={`p-4 rounded-3xl border space-y-2 ${t.card}`}>
+                      <p className={`font-extrabold text-xs ${t.textPrimary}`}>{idx + 1}. {q.question}</p>
+                      <div className="space-y-1.5">
+                        {q.options.map((opt, optIdx) => (
+                          <button
+                            key={optIdx}
+                            onClick={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
+                            className={`w-full p-2.5 rounded-2xl border text-left text-[11px] font-semibold cursor-pointer ${
+                              isAnswered && optIdx === q.correctIndex ? t.primarySoft : `${t.cardElevated} ${t.textPrimary}`
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                      {isAnswered && <div className={`p-2.5 rounded-2xl border text-[11px] ${t.goldSoft}`}>{q.explanation}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {learnSubTab === 'pause' && (
+              <div className="space-y-3">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newPauseName.trim() || Number(newPausePrice) <= 0) return;
+                    setPauseItems((prev) => [{ id: createId('pause'), name: newPauseName.trim(), price: Number(newPausePrice), createdAt: Date.now() }, ...prev]);
+                    setNewPauseName('');
+                    setNewPausePrice('');
+                    triggerCelebration('Vi väntar 48 timmar!', 'Känn efter i lugn och ro innan köp.');
+                  }}
+                  className={`p-4 rounded-3xl border space-y-2.5 ${t.card}`}
+                >
+                  <p className={`font-bold text-xs ${t.textPrimary}`}>Låt ett önskat köp vila i 48 timmar</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input type="text" required placeholder="Vad vill du köpa?" value={newPauseName} onChange={(e) => setNewPauseName(e.target.value)} className={`col-span-2 px-3 py-2 rounded-xl border text-xs ${t.inputBg}`} />
+                    <input type="number" required min="1" placeholder="Pris (kr)" value={newPausePrice} onChange={(e) => setNewPausePrice(e.target.value)} className={`px-3 py-2 rounded-xl border text-xs ${t.inputBg}`} />
+                  </div>
+                  <button type="submit" className={`w-full py-2.5 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Låt köpet vila i 48h</button>
+                </form>
+
+                {pauseItems.map((item) => (
+                  <div key={item.id} className={`p-3.5 rounded-3xl border space-y-2 ${t.card}`}>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className={`font-extrabold text-xs ${t.textPrimary}`}>{item.name}</p>
+                        <p className={`text-[10px] ${t.textMuted}`}>Motsvarar ca {Math.max(1, Math.round(item.price / hourlyNetWage))} arbetstimmar</p>
+                      </div>
+                      <span className={`font-extrabold text-sm ${t.primaryText}`}>{formatSEK(item.price)}</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => {
+                          setPauseItems((prev) => prev.filter((p) => p.id !== item.id));
+                          updateCurrentGoalState({ currentSaved: (Number(currentGoalState.currentSaved) || 0) + item.price });
+                          triggerCelebration(`Du sparade ${formatSEK(item.price)}!`, 'Beloppet lades till i ditt sparmål.');
+                        }}
+                        className={`flex-1 py-2 rounded-xl text-[11px] font-bold cursor-pointer ${t.primaryBg}`}
+                      >
+                        Avstå & spara {formatSEK(item.price)}
+                      </button>
+                      <button onClick={() => setPauseItems((prev) => prev.filter((p) => p.id !== item.id))} className={`px-3 py-2 rounded-xl border text-[11px] font-bold cursor-pointer ${t.cardElevated} ${t.textSecondary}`}>Ta bort</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {learnSubTab === 'guides' && (
+              <div className="space-y-3">
+                <div className="flex gap-1.5">
+                  {['Alla', 'Mikroekonomi', 'Makroekonomi'].map((cat) => (
+                    <button key={cat} onClick={() => setEconFilter(cat)} className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${econFilter === cat ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+                {filteredGuides.map((g) => (
+                  <div key={g.id} className={`p-4 rounded-3xl border space-y-2 ${t.card}`}>
+                    <span className={`px-2 py-0.5 rounded-lg text-[9px] font-bold border ${t.goldSoft}`}>{g.type}</span>
+                    <h3 className={`font-extrabold text-xs ${t.textPrimary}`}>{g.title}</h3>
+                    <p className={`text-[11px] ${t.textSecondary}`}>{g.summary}</p>
+                    <div className={`p-3 rounded-2xl border text-[11px] ${t.primarySoft}`}>{g.detail}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      };
+
+      const renderMenuTab = () => {
+        if (menuSubView === 'stress') {
+          return (
+            <div className="space-y-4">
+              <button onClick={() => setMenuSubView('root')} className={`flex items-center gap-1.5 text-xs font-bold cursor-pointer ${t.primaryText}`}>
+                <Icon name="arrow-left" className="h-3.5 w-3.5" /> Tillbaka till Meny
+              </button>
+              <div className={`p-4 rounded-3xl border space-y-3 ${t.card}`}>
+                <h2 className={`font-extrabold text-sm ${t.textPrimary}`}>Trygghetstest (Stress-test)</h2>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className={`text-[10px] font-bold block mb-1 ${t.textMuted}`}>Buffert (kr)</label>
+                    <input type="number" value={stressParams.bufferSavings} onChange={(e) => setStressParams({ ...stressParams, bufferSavings: Math.max(0, Number(e.target.value)) })} className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${t.inputBg}`} />
+                  </div>
+                  <div>
+                    <label className={`text-[10px] font-bold block mb-1 ${t.textMuted}`}>Bolån / Skuld (kr)</label>
+                    <input type="number" value={stressParams.mortgageBalance} onChange={(e) => setStressParams({ ...stressParams, mortgageBalance: Math.max(0, Number(e.target.value)) })} className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${t.inputBg}`} />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs font-bold"><span>Räntehöjning: +{rateHike} %</span><span>+{formatSEK(stressImpact.extraInterestMonthly)}/mån</span></div>
+                  <input type="range" min="0" max="5" step="0.25" value={rateHike} onChange={(e) => setRateHike(Number(e.target.value))} className="w-full accent-[#E2725B]" />
+                </div>
+                <div className={`p-3.5 rounded-2xl border text-xs font-extrabold ${t.primarySoft}`}>
+                  {stressImpact.netMonthlyAfterStress >= 0
+                    ? `Tryggt! Du går fortfarande +${formatSEK(stressImpact.netMonthlyAfterStress)}/mån.`
+                    : `Bufferten täcker underskottet i ca ${stressImpact.bufferMonths} månader.`}
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="space-y-3">
+            <div className={`p-4 rounded-3xl border space-y-2.5 ${t.goldSoft}`}>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Icon name="layers" className="h-4 w-4" />
+                  <h3 className="font-extrabold text-xs">Holo Avancerad (Pro-läge)</h3>
+                </div>
+                <button
+                  onClick={() => {
+                    const next = !isAdvancedMode;
+                    setIsAdvancedMode(next);
+                    setActiveTab('home');
+                  }}
+                  className={`px-3 py-1 rounded-full text-[10px] font-extrabold cursor-pointer ${isAdvancedMode ? t.primaryBg : `${t.card} ${t.textPrimary} border`}`}
+                >
+                  {isAdvancedMode ? 'Aktivt (På)' : 'Aktivera'}
+                </button>
+              </div>
+              <p className="text-[11px] opacity-90">Växla till en utökad version med nettoförmögenhet och sparkvot.</p>
+            </div>
+
+            <div className={`rounded-3xl border divide-y divide-current/10 overflow-hidden ${t.card}`}>
+              <button onClick={() => setMenuSubView('stress')} className="w-full p-3.5 flex items-center justify-between text-left cursor-pointer">
+                <div className="flex items-center gap-3">
+                  <div className={`p-2 rounded-xl border ${t.primarySoft}`}><Icon name="shield-check" className="h-4 w-4" /></div>
+                  <div><p className={`font-bold text-xs ${t.textPrimary}`}>Trygghetstest</p><p className={`text-[10px] ${t.textMuted}`}>Testa räntehöjningar & inkomsttapp</p></div>
+                </div>
+                <Icon name="chevron-right" className={`h-4 w-4 ${t.textMuted}`} />
+              </button>
+
+              <button onClick={() => setActiveSheet('household')} className="w-full p-3.5 flex items-center justify-between text-left cursor-pointer">
+                <div className="flex items-center gap-3">
+                  <div className={`p-2 rounded-xl border ${t.primarySoft}`}><Icon name="users" className="h-4 w-4" /></div>
+                  <div><p className={`font-bold text-xs ${t.textPrimary}`}>Hushåll & Privata zoner</p><p className={`text-[10px] ${t.textMuted}`}>Lägg till eller ta bort personer</p></div>
+                </div>
+                <Icon name="chevron-right" className={`h-4 w-4 ${t.textMuted}`} />
+              </button>
+
+              <button onClick={() => setDarkMode(!darkMode)} className="w-full p-3.5 flex items-center justify-between text-left cursor-pointer">
+                <div className="flex items-center gap-3">
+                  <div className={`p-2 rounded-xl border ${t.primarySoft}`}><Icon name={darkMode ? 'sun' : 'moon'} className="h-4 w-4" /></div>
+                  <div><p className={`font-bold text-xs ${t.textPrimary}`}>Tema: {darkMode ? 'Mörkt läge' : 'Ljust läge'}</p><p className={`text-[10px] ${t.textMuted}`}>Korall & Persika</p></div>
+                </div>
+                <Icon name="chevron-right" className={`h-4 w-4 ${t.textMuted}`} />
+              </button>
+
+              <button onClick={handleInstallWebApp} className="w-full p-3.5 flex items-center justify-between text-left cursor-pointer">
+                <div className="flex items-center gap-3">
+                  <div className={`p-2 rounded-xl border ${t.primarySoft}`}><Icon name="smartphone" className="h-4 w-4" /></div>
+                  <div><p className={`font-bold text-xs ${t.textPrimary}`}>Ladda ner som webbapp</p><p className={`text-[10px] ${t.textMuted}`}>Lägg till Holo på hemskärmen</p></div>
+                </div>
+                <Icon name="chevron-right" className={`h-4 w-4 ${t.textMuted}`} />
+              </button>
+
+              <button onClick={() => setActiveSheet('settings')} className="w-full p-3.5 flex items-center justify-between text-left cursor-pointer">
+                <div className="flex items-center gap-3">
+                  <div className={`p-2 rounded-xl border ${t.primarySoft}`}><Icon name="download" className="h-4 w-4" /></div>
+                  <div><p className={`font-bold text-xs ${t.textPrimary}`}>Säkerhetskopia & Data</p><p className={`text-[10px] ${t.textMuted}`}>Exportera, importera eller rensa</p></div>
+                </div>
+                <Icon name="chevron-right" className={`h-4 w-4 ${t.textMuted}`} />
+              </button>
+            </div>
+          </div>
+        );
+      };
+
+      const renderBottomSheet = () => {
+        if (!activeSheet) return null;
+        const closeSheet = () => { setActiveSheet(null); setEditingItem(null); setConfirmRemoveMember(null); };
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className={`w-full max-w-lg rounded-t-[32px] sm:rounded-[32px] p-5 max-h-[88vh] overflow-y-auto border shadow-2xl space-y-4 ${t.card}`}>
+              {activeSheet === 'install' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className={`font-bold text-base ${t.textPrimary}`}>Ladda ner Holo som webbapp</h3>
+                    <button onClick={closeSheet} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button>
+                  </div>
+                  <p className={`text-xs ${t.textSecondary}`}>Installera Holo på hemskärmen så att den öppnas i helskärm med appikon:</p>
+                  <div className={`p-3 rounded-2xl border text-[11px] space-y-1 ${t.cardElevated}`}>
+                    <p className="font-bold">På iPhone / iPad (Safari):</p>
+                    <p>Tryck på <strong>Dela</strong> längst ner → välj <strong>Lägg till på hemskärmen</strong>.</p>
+                  </div>
+                  <div className={`p-3 rounded-2xl border text-[11px] space-y-1 ${t.cardElevated}`}>
+                    <p className="font-bold">På Android & Dator (Chrome / Edge):</p>
+                    <p>Tryck på webbläsarens meny (⋮) → välj <strong>Installera app</strong>.</p>
+                  </div>
+                  <button onClick={closeSheet} className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Jag förstår</button>
+                </div>
+              )}
+
+              {activeSheet === 'household' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className={`font-bold text-base ${t.textPrimary}`}>Hantera hushållet</h3>
+                    <button onClick={closeSheet} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button>
+                  </div>
+                  {members.map((m) => (
+                    <div key={m.id} className={`p-3 rounded-2xl border flex items-center justify-between ${t.cardElevated}`}>
+                      <span className="font-bold text-xs">{m.name}</span>
+                      <button onClick={() => handleRemoveMember(m.id, 'delete_all')} className={`text-xs font-bold ${t.primaryText}`}>Ta bort</button>
+                    </div>
+                  ))}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newMemberForm.name.trim()) return;
+                      const id = createId('m');
+                      setMembers((prev) => [...prev, { id, name: newMemberForm.name.trim(), role: 'Familjemedlem', color: newMemberForm.color }]);
+                      setNewMemberForm({ name: '', role: 'Familjemedlem', color: 'coral', addSampleBudget: true });
+                      setViewMode(id);
+                      closeSheet();
+                    }}
+                    className="space-y-2.5"
+                  >
+                    <input type="text" required placeholder="Förnamn" value={newMemberForm.name} onChange={(e) => setNewMemberForm({ ...newMemberForm, name: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${t.inputBg}`} />
+                    <button type="submit" className={`w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>+ Lägg till person</button>
+                  </form>
+                </div>
+              )}
+
+              {activeSheet === 'income' && (
+                <IncomeForm
+                  initial={editingItem}
+                  t={t}
+                  onClose={closeSheet}
+                  onSave={(data) => {
+                    if (editingItem) setIncomes((prev) => prev.map((i) => (i.id === editingItem.id ? { ...i, ...data } : i)));
+                    else setIncomes((prev) => [...prev, { id: createId('inc'), scope: viewMode, ...data }]);
+                    closeSheet();
+                  }}
+                />
+              )}
+
+              {activeSheet === 'budget' && (
+                <BudgetForm
+                  initial={editingItem}
+                  t={t}
+                  onClose={closeSheet}
+                  onSave={(data) => {
+                    if (editingItem) setBudgetItems((prev) => prev.map((b) => (b.id === editingItem.id ? { ...b, ...data } : b)));
+                    else setBudgetItems((prev) => [...prev, { id: createId('b'), scope: viewMode, ...data }]);
+                    closeSheet();
+                  }}
+                />
+              )}
+
+              {activeSheet === 'contract' && (
+                <ContractForm
+                  initial={editingItem}
+                  t={t}
+                  onClose={closeSheet}
+                  onSave={(data) => {
+                    setContracts((prev) => [...prev, { id: createId('c'), scope: viewMode, optimized: false, ...data }]);
+                    closeSheet();
+                  }}
+                />
+              )}
+
+              {activeSheet === 'subscription' && (
+                <SubscriptionForm
+                  initial={editingItem}
+                  t={t}
+                  onClose={closeSheet}
+                  onSave={(data) => {
+                    setSubscriptions((prev) => [...prev, { id: createId('sub'), scope: viewMode, reminded: true, paused: false, ...data }]);
+                    closeSheet();
+                  }}
+                />
+              )}
+
+              {activeSheet === 'debt' && (
+                <DebtForm
+                  initial={editingItem}
+                  t={t}
+                  onClose={closeSheet}
+                  onSave={(data) => {
+                    setDebts((prev) => [...prev, { id: createId('d'), scope: viewMode, ...data }]);
+                    closeSheet();
+                  }}
+                />
+              )}
+
+              {activeSheet === 'settings' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className={`font-bold text-base ${t.textPrimary}`}>Data & Säkerhetskopia</h3>
+                    <button onClick={closeSheet} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button>
+                  </div>
+                  <button onClick={handleExportBackup} className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Ladda ner säkerhetskopia (.json)</button>
+                  <button onClick={() => fileInputRef.current?.click()} className={`w-full py-3 rounded-2xl border text-xs font-bold cursor-pointer ${t.cardElevated}`}>Läs in säkerhetskopia</button>
+                  <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
+                  <button onClick={handleResetToBlank} className={`w-full py-3 rounded-2xl border text-xs font-bold cursor-pointer ${t.goldSoft}`}>Rensa allt & börja från noll</button>
+                  <button onClick={handleRestoreDemo} className={`w-full py-3 rounded-2xl border text-xs font-bold cursor-pointer ${t.cardElevated}`}>Läs in exempeldata</button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      };
+
+      return (
+        <div className={`min-h-screen w-full flex flex-col transition-colors duration-300 ${t.outerBg} ${t.screenBg}`}>
+          {showDemoBanner && (
+            <div className={`w-full px-4 py-2 border-b flex items-center justify-center text-[11px] font-medium ${darkMode ? 'bg-[#3D2922] border-[#5E3E33] text-[#F8BCA3]' : 'bg-[#FDF0EC] border-[#F4D3C6] text-[#A65B3F]'}`}>
+              <div className="w-full max-w-4xl flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 truncate">
+                  <Icon name="info" className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate"><strong>Obs:</strong> Detta är endast ett interaktivt demo-utkast.</span>
+                </div>
+                <button onClick={() => setShowDemoBanner(false)} className="opacity-70 hover:opacity-100 cursor-pointer"><Icon name="x" className="h-3.5 w-3.5" /></button>
+              </div>
+            </div>
+          )}
+
+          <header className={`sticky top-0 z-30 w-full border-b backdrop-blur-md ${t.headerBg}`}>
+            <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className={`h-9 w-9 rounded-xl flex items-center justify-center ${darkMode ? 'bg-[#F49580] text-[#1F1715]' : 'bg-[#E2725B] text-white'}`}>
+                    <Icon name="sparkles" className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <span className={`font-extrabold text-lg tracking-tight block leading-none ${t.textPrimary}`}>Holo</span>
+                    <span className={`text-[11px] font-medium ${t.primaryText}`}>Din ekonomicoach</span>
+                  </div>
+                </div>
+
+                <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl border bg-[#E2725B]/10">
+                  {[
+                    { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
+                    { id: 'budget', label: 'Ekonomi', icon: 'wallet' },
+                    { id: 'learn', label: 'Lär dig', icon: 'book-open' },
+                    { id: 'menu', label: 'Meny', icon: 'menu' }
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => { setActiveTab(item.id); if (item.id === 'menu') setMenuSubView('root'); }}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${activeTab === item.id ? `${t.card} ${t.primaryText}` : t.textMuted}`}
+                    >
+                      <Icon name={item.icon} className="h-3.5 w-3.5" />
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </nav>
+
+                <div className="flex items-center gap-1.5">
+                  {!isAppInstalled && (
+                    <button onClick={handleInstallWebApp} className={`px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${t.primaryBg}`}>
+                      <Icon name="smartphone" className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Ladda ner app</span>
+                    </button>
+                  )}
+                  <button onClick={() => setDarkMode(!darkMode)} className={`p-2 rounded-xl border cursor-pointer ${t.cardElevated} ${t.textPrimary}`}>
+                    <Icon name={darkMode ? 'sun' : 'moon'} className="h-4 w-4" />
+                  </button>
+                  <button onClick={() => setActiveSheet('settings')} className={`p-2 rounded-xl border cursor-pointer ${t.cardElevated} ${t.textSecondary}`}>
+                    <Icon name="settings" className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button onClick={() => setViewMode('shared')} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer ${viewMode === 'shared' ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                  <Icon name="users" className="h-3 w-3" />
+                  <span>Hushållet</span>
+                </button>
+                {members.map((member) => {
+                  const style = getMemberColorStyle(member.color);
+                  return (
+                    <button key={member.id} onClick={() => setViewMode(member.id)} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer ${viewMode === member.id ? `${style.bg} text-white` : `${t.cardElevated} ${t.textSecondary}`}`}>
+                      <Icon name="user" className="h-3 w-3" />
+                      <span>{member.name}</span>
+                    </button>
+                  );
+                })}
+                <button onClick={() => setActiveSheet('household')} className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold border cursor-pointer ${t.card} ${t.primaryText}`}>
+                  <Icon name="user-plus" className="h-3 w-3" />
+                  <span>+</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {celebrationToast && (
+            <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 pt-3">
+              <div className={`p-3 rounded-2xl shadow-lg border flex items-start gap-2.5 ${darkMode ? 'bg-[#3B231E] text-[#FAF2EF]' : 'bg-[#E2725B] text-white'}`}>
+                <Icon name="sparkles" className="h-4 w-4 shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  <p className="font-bold text-xs">{celebrationToast.title}</p>
+                  <p className="text-[11px] opacity-90">{celebrationToast.subtitle}</p>
+                </div>
+                <button onClick={() => setCelebrationToast(null)}><Icon name="x" className="h-3.5 w-3.5" /></button>
+              </div>
+            </div>
+          )}
+
+          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-28 md:pb-12">
+            {activeTab === 'home' && (isAdvancedMode ? renderAdvancedDashboard() : renderHomeTab())}
+            {activeTab === 'budget' && renderEconomyHub()}
+            {activeTab === 'learn' && renderLearnTab()}
+            {activeTab === 'menu' && renderMenuTab()}
+          </main>
+
+          <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pt-2 pb-4 border-t grid grid-cols-4 gap-1 backdrop-blur-md ${t.navBg}`}>
+            {[
+              { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
+              { id: 'budget', label: 'Ekonomi', icon: 'wallet' },
+              { id: 'learn', label: 'Lär dig', icon: 'book-open' },
+              { id: 'menu', label: 'Meny', icon: 'menu' }
+            ].map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => { setActiveTab(item.id); if (item.id === 'menu') setMenuSubView('root'); }}
+                  className={`flex flex-col items-center justify-center py-1 rounded-2xl cursor-pointer ${isActive ? t.primaryText : t.textMuted}`}
+                >
+                  <div className={`px-3.5 py-1.5 rounded-xl ${isActive ? `${t.primarySoft} border` : ''}`}>
+                    <Icon name={item.icon} className="h-4 w-4" />
+                  </div>
+                  <span className="text-[11px] font-bold mt-0.5">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {renderBottomSheet()}
+        </div>
+      );
+    }
+
+    function IncomeForm({ initial, t, onSave, onClose }) {
+      const [name, setName] = useState(initial?.name || '');
+      const [amount, setAmount] = useState(initial?.amount || '');
+      const [isTaxableSalary, setIsTaxableSalary] = useState(initial ? initial.isTaxableSalary !== false : true);
+      const previewCalc = useMemo(() => calculateNetFromTable32(Number(amount) || 0), [amount]);
+
+      return (
+        <form onSubmit={(e) => { e.preventDefault(); if (!name.trim() || Number(amount) <= 0) return; onSave({ name: name.trim(), amount: Number(amount), isTaxableSalary }); }} className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className={`font-bold text-base ${t.textPrimary}`}>{initial ? 'Redigera inkomst' : 'Ny inkomst'}</h3>
+            <button type="button" onClick={onClose} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border bg-[#E2725B]/10">
+            <button type="button" onClick={() => setIsTaxableSalary(true)} className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${isTaxableSalary ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Lön före skatt (Tab. 32)</button>
+            <button type="button" onClick={() => setIsTaxableSalary(false)} className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${!isTaxableSalary ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Skattefri / Netto</button>
+          </div>
+          <input type="text" required placeholder="T.ex. Månadslön (före skatt)" value={name} onChange={(e) => setName(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          <input type="number" required min="1" placeholder="Belopp (kr/mån)" value={amount} onChange={(e) => setAmount(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          {isTaxableSalary && Number(amount) > 0 && (
+            <div className={`p-3 rounded-2xl border space-y-1 text-xs ${t.primarySoft}`}>
+              <div className="flex justify-between"><span>Före skatt:</span><strong>{formatSEK(previewCalc.gross)}</strong></div>
+              <div className="flex justify-between"><span>Skatt (Tabell 32):</span><span>-{formatSEK(previewCalc.tax)}</span></div>
+              <div className="flex justify-between font-extrabold"><span>Utbetald nettolön:</span><span>{formatSEK(previewCalc.net)}/mån</span></div>
+            </div>
+          )}
+          <button type="submit" className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Spara inkomst</button>
+        </form>
+      );
+    }
+
+    function BudgetForm({ initial, t, onSave, onClose }) {
+      const [name, setName] = useState(initial?.name || '');
+      const [amount, setAmount] = useState(initial?.amount || '');
+      const [type, setType] = useState(initial?.type || 'fixed');
+      const [interestRate, setInterestRate] = useState(initial?.interestRate ?? 4.5);
+      const [remainingDebt, setRemainingDebt] = useState(initial?.remainingDebt ?? '');
+      const showInterestTab = useMemo(() => hasDebtKeyword(name), [name]);
+
+      return (
+        <form onSubmit={(e) => { e.preventDefault(); if (!name.trim()) return; onSave({ name: name.trim(), amount: Math.max(0, Number(amount)), type, interestRate: showInterestTab ? Math.max(0, Number(interestRate)) : 0, remainingDebt: showInterestTab ? Math.max(0, Number(remainingDebt)) : 0 }); }} className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className={`font-bold text-base ${t.textPrimary}`}>{initial ? 'Redigera utgift' : 'Ny budgetpost'}</h3>
+            <button type="button" onClick={onClose} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button>
+          </div>
+          <input type="text" required placeholder="Namn (t.ex. Mat, Bolån, Billån, Kreditkort)" value={name} onChange={(e) => setName(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          {showInterestTab && (
+            <div className={`p-3.5 rounded-2xl border space-y-2 ${t.goldSoft}`}>
+              <span className="font-bold text-xs block">Ränta & skulddetaljer</span>
+              <div className="grid grid-cols-2 gap-2">
+                <input type="number" step="0.01" placeholder="Årsränta (%)" value={interestRate} onChange={(e) => setInterestRate(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${t.inputBg}`} />
+                <input type="number" placeholder="Kvarvarande skuld (kr)" value={remainingDebt} onChange={(e) => setRemainingDebt(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${t.inputBg}`} />
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <input type="number" required min="0" placeholder="Månadskostnad (kr)" value={amount} onChange={(e) => setAmount(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+            <select value={type} onChange={(e) => setType(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${t.inputBg}`}>
+              <option value="fixed">Fast utgift</option>
+              <option value="variable">Rörlig utgift</option>
+              <option value="savings">Sparande</option>
+            </select>
+          </div>
+          <button type="submit" className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Spara post</button>
+        </form>
+      );
+    }
+
+    function ContractForm({ t, onSave, onClose }) {
+      const [category, setCategory] = useState('Elavtal');
+      const [provider, setProvider] = useState('');
+      const [currentMonthly, setCurrentMonthly] = useState('');
+      const [targetMonthly, setTargetMonthly] = useState('');
+      return (
+        <form onSubmit={(e) => { e.preventDefault(); if (!provider.trim()) return; onSave({ category, provider: provider.trim(), currentMonthly: Number(currentMonthly), targetMonthly: Number(targetMonthly) }); }} className="space-y-3">
+          <div className="flex items-center justify-between"><h3 className={`font-bold text-base ${t.textPrimary}`}>Nytt fast avtal</h3><button type="button" onClick={onClose} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button></div>
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${t.inputBg}`}>
+            <option value="Elavtal">Elavtal</option><option value="Mobilabonnemang">Mobilabonnemang</option><option value="Bredband & Nät">Bredband & Nät</option><option value="Försäkringar">Försäkringar</option>
+          </select>
+          <input type="text" required placeholder="Leverantör" value={provider} onChange={(e) => setProvider(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          <div className="grid grid-cols-2 gap-2">
+            <input type="number" required placeholder="Nuvarande kr/mån" value={currentMonthly} onChange={(e) => setCurrentMonthly(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+            <input type="number" required placeholder="Målpris kr/mån" value={targetMonthly} onChange={(e) => setTargetMonthly(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          </div>
+          <button type="submit" className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Spara avtal</button>
+        </form>
+      );
+    }
+
+    function SubscriptionForm({ t, onSave, onClose }) {
+      const [name, setName] = useState('');
+      const [monthlyCost, setMonthlyCost] = useState('');
+      const [endDate, setEndDate] = useState(getFutureDate(30));
+      const [noticeDays, setNoticeDays] = useState(30);
+      return (
+        <form onSubmit={(e) => { e.preventDefault(); if (!name.trim()) return; onSave({ name: name.trim(), monthlyCost: Number(monthlyCost), endDate, noticeDays: Number(noticeDays) }); }} className="space-y-3">
+          <div className="flex items-center justify-between"><h3 className={`font-bold text-base ${t.textPrimary}`}>Nytt avtalsdatum</h3><button type="button" onClick={onClose} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button></div>
+          <input type="text" required placeholder="Tjänst (t.ex. Bredband)" value={name} onChange={(e) => setName(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          <div className="grid grid-cols-2 gap-2">
+            <input type="number" required placeholder="Kostnad kr/mån" value={monthlyCost} onChange={(e) => setMonthlyCost(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+            <input type="number" required placeholder="Uppsägning (dagar)" value={noticeDays} onChange={(e) => setNoticeDays(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          </div>
+          <input type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          <button type="submit" className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Lägg till i kalender</button>
+        </form>
+      );
+    }
+
+    function DebtForm({ t, onSave, onClose }) {
+      const [name, setName] = useState('');
+      const [balance, setBalance] = useState('');
+      const [interestRate, setInterestRate] = useState(6.5);
+      const [minPayment, setMinPayment] = useState('');
+      return (
+        <form onSubmit={(e) => { e.preventDefault(); if (!name.trim() || Number(balance) <= 0) return; onSave({ name: name.trim(), balance: Number(balance), interestRate: Number(interestRate), minPayment: Math.max(100, Number(minPayment)) }); }} className="space-y-3">
+          <div className="flex items-center justify-between"><h3 className={`font-bold text-base ${t.textPrimary}`}>Nytt lån / skuld</h3><button type="button" onClick={onClose} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button></div>
+          <input type="text" required placeholder="Namn (t.ex. Billån)" value={name} onChange={(e) => setName(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
+          <div className="grid grid-cols-3 gap-2">
+            <input type="number" required placeholder="Skuld (kr)" value={balance} onChange={(e) => setBalance(e.target.value)} className={`w-full px-2.5 py-2.5 rounded-xl border text-xs ${t.inputBg}`} />
+            <input type="number" step="0.1" required placeholder="Ränta (%)" value={interestRate} onChange={(e) => setInterestRate(e.target.value)} className={`w-full px-2.5 py-2.5 rounded-xl border text-xs ${t.inputBg}`} />
+            <input type="number" required placeholder="Minst/mån" value={minPayment} onChange={(e) => setMinPayment(e.target.value)} className={`w-full px-2.5 py-2.5 rounded-xl border text-xs ${t.inputBg}`} />
+          </div>
+          <button type="submit" className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Spara lån</button>
+        </form>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
