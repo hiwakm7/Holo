@@ -623,6 +623,30 @@
         triggerCelebration('Hushållet uppdaterat', 'Personen har tagits bort.');
       };
 
+      // Anonym användningsdata till feedback: bara antal, avrundade summor och inställningar
+      const getUsageSnapshot = () => {
+        const roundTo1000 = (v) => Math.round((Number(v) || 0) / 1000) * 1000;
+        const sum = (list, key) => list.reduce((acc, item) => acc + (Number(item?.[key]) || 0), 0);
+        return {
+          householdSize: members.length,
+          incomeCount: incomes.length,
+          budgetItemCount: budgetItems.length,
+          contractCount: contracts.length,
+          subscriptionCount: subscriptions.length,
+          debtCount: debts.length,
+          monthlyGrossIncomeRounded: roundTo1000(sum(incomes, 'amount')),
+          monthlyBudgetRounded: roundTo1000(sum(budgetItems, 'amount')),
+          totalDebtRounded: roundTo1000(sum(debts, 'balance')),
+          savingsGoalScopes: Object.keys(goalsByScope || {}).length,
+          quizAnswered: Object.keys(quizAnswers || {}).length,
+          completedTips: completedTips.length,
+          darkMode,
+          isAdvancedMode,
+          isAppInstalled,
+          lastTabs: { economySubTab, savingsSubTab, learnSubTab, debtStrategy }
+        };
+      };
+
       const handleExportBackup = () => {
         const payload = { members, incomes, budgetItems, contracts, subscriptions, debts, goalsByScope, stressParams };
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -1961,6 +1985,7 @@
                     { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
                     { id: 'budget', label: 'Ekonomi', icon: 'wallet' },
                     { id: 'learn', label: 'Lär dig', icon: 'book-open' },
+                    { id: 'feedback', label: 'Feedback', icon: 'message-square' },
                     { id: 'menu', label: 'Meny', icon: 'menu' }
                   ].map((item) => (
                     <button
@@ -2030,13 +2055,26 @@
             {activeTab === 'budget' && renderEconomyHub()}
             {activeTab === 'learn' && renderLearnTab()}
             {activeTab === 'menu' && renderMenuTab()}
+            {activeTab === 'feedback' && (
+              <FeedbackTab
+                t={t}
+                getUsageSnapshot={getUsageSnapshot}
+                onSent={(sent) =>
+                  triggerCelebration(
+                    'Tack för din feedback!',
+                    sent ? 'Vi läser allt som kommer in.' : 'Den är sparad på din enhet.'
+                  )
+                }
+              />
+            )}
           </main>
 
-          <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pt-2 pb-4 border-t grid grid-cols-4 gap-1 backdrop-blur-md ${t.navBg}`}>
+          <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pt-2 pb-4 border-t grid grid-cols-5 gap-1 backdrop-blur-md ${t.navBg}`}>
             {[
               { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
               { id: 'budget', label: 'Ekonomi', icon: 'wallet' },
               { id: 'learn', label: 'Lär dig', icon: 'book-open' },
+              { id: 'feedback', label: 'Feedback', icon: 'message-square' },
               { id: 'menu', label: 'Meny', icon: 'menu' }
             ].map((item) => {
               const isActive = activeTab === item.id;
@@ -2056,6 +2094,178 @@
           </nav>
 
           {renderBottomSheet()}
+        </div>
+      );
+    }
+
+    // --- FEEDBACK ---
+    // Fyll i en av dessa för att ta emot feedback:
+    // FEEDBACK_ENDPOINT: adress som tar emot JSON via POST (t.ex. ett Formspree-formulär)
+    // FEEDBACK_EMAIL: används som reserv, öppnar ett färdigt mejl i användarens e-postapp
+    const FEEDBACK_ENDPOINT = '';
+    const FEEDBACK_EMAIL = '';
+    const FEEDBACK_STORAGE_KEY = 'holo_feedback_v1';
+    const FEEDBACK_CATEGORIES = [
+      { id: 'idea', label: 'Förslag', icon: 'lightbulb' },
+      { id: 'bug', label: 'Något fel', icon: 'bug' },
+      { id: 'praise', label: 'Beröm', icon: 'heart' },
+      { id: 'other', label: 'Annat', icon: 'message-circle' }
+    ];
+
+    const loadFeedbackHistory = () => {
+      try {
+        const list = JSON.parse(localStorage.getItem(FEEDBACK_STORAGE_KEY) || '[]');
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    };
+
+    function FeedbackTab({ t, getUsageSnapshot, onSent }) {
+      const [category, setCategory] = useState('idea');
+      const [rating, setRating] = useState(0);
+      const [message, setMessage] = useState('');
+      const [email, setEmail] = useState('');
+      const [shareUsage, setShareUsage] = useState(false);
+      const [consent, setConsent] = useState(false);
+      const [sending, setSending] = useState(false);
+      const [error, setError] = useState('');
+      const [history, setHistory] = useState(loadFeedbackHistory);
+
+      const isConfigured = Boolean(FEEDBACK_ENDPOINT || FEEDBACK_EMAIL);
+      const canSend = message.trim().length > 0 && consent && !sending;
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!canSend) return;
+        setError('');
+        const entry = {
+          id: createId('fb'),
+          createdAt: new Date().toISOString(),
+          category,
+          rating: rating || null,
+          message: message.trim(),
+          email: email.trim() || null,
+          consent: true,
+          usage: shareUsage ? getUsageSnapshot() : null,
+          appVersion: TAX_YEAR.year,
+          userAgent: navigator.userAgent,
+          language: navigator.language
+        };
+
+        setSending(true);
+        try {
+          if (FEEDBACK_ENDPOINT) {
+            const res = await fetch(FEEDBACK_ENDPOINT, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify(entry)
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          } else if (FEEDBACK_EMAIL) {
+            const subject = `Holo feedback: ${FEEDBACK_CATEGORIES.find((c) => c.id === category)?.label}`;
+            const body = `${entry.message}\n\n---\n${JSON.stringify({ ...entry, message: undefined }, null, 2)}`;
+            window.location.href = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+          }
+          const next = [{ id: entry.id, createdAt: entry.createdAt, category, rating: entry.rating, message: entry.message, sent: isConfigured }, ...history].slice(0, 20);
+          setHistory(next);
+          try { localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(next)); } catch {}
+          setMessage('');
+          setRating(0);
+          onSent(isConfigured);
+        } catch {
+          setError('Det gick inte att skicka just nu. Försök igen om en stund.');
+        } finally {
+          setSending(false);
+        }
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className={`p-4 rounded-3xl border ${t.primarySoft}`}>
+            <h2 className="font-extrabold text-sm">Tyck till om Holo</h2>
+            <p className="text-[11px] opacity-90">Dina tankar hjälper oss att göra appen bättre – stort som smått.</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className={`p-4 rounded-3xl border space-y-3.5 ${t.card}`}>
+            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl border bg-[#E2725B]/10">
+              {FEEDBACK_CATEGORIES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setCategory(c.id)}
+                  className={`py-2 px-1 rounded-xl text-[11px] font-bold flex flex-col items-center gap-0.5 cursor-pointer ${category === c.id ? `${t.card} ${t.primaryText} shadow-2xs` : t.textMuted}`}
+                >
+                  <Icon name={c.icon} className="h-3.5 w-3.5" />
+                  <span>{c.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <p className={`text-[11px] font-bold mb-1 ${t.textSecondary}`}>Hur nöjd är du med Holo?</p>
+              <div className="flex gap-1">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button key={n} type="button" onClick={() => setRating(n === rating ? 0 : n)} aria-label={`${n} av 5`} className={`p-1 cursor-pointer ${n <= rating ? t.primaryText : t.textMuted}`}>
+                    <Icon name="star" className={`h-5 w-5 ${n <= rating ? 'fill-current' : ''}`} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <textarea
+              required
+              rows={4}
+              maxLength={2000}
+              placeholder="Vad fungerar bra, vad saknas eller vad krånglar?"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`}
+            />
+
+            <input
+              type="email"
+              placeholder="E-post (valfritt, om du vill ha svar)"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`}
+            />
+
+            <label className={`flex items-start gap-2 text-[11px] cursor-pointer ${t.textSecondary}`}>
+              <input type="checkbox" checked={shareUsage} onChange={(e) => setShareUsage(e.target.checked)} className="mt-0.5 accent-[#E2725B]" />
+              <span>Bifoga anonym användningsdata (antal poster, avrundade summor och vilka delar av appen du använder). Inga namn eller enskilda poster skickas.</span>
+            </label>
+
+            <label className={`flex items-start gap-2 text-[11px] cursor-pointer ${t.textSecondary}`}>
+              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 accent-[#E2725B]" />
+              <span>Jag godkänner att min feedback sparas och används för att utveckla Holo.</span>
+            </label>
+
+            {error && <p className="text-[11px] font-bold text-red-500">{error}</p>}
+            {!isConfigured && (
+              <p className={`text-[10px] ${t.textMuted}`}>Feedback sparas just nu bara på din enhet.</p>
+            )}
+
+            <button type="submit" disabled={!canSend} className={`w-full py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 ${canSend ? `${t.primaryBg} cursor-pointer` : `${t.cardElevated} ${t.textMuted} cursor-not-allowed`}`}>
+              <Icon name="send" className="h-4 w-4" />
+              <span>{sending ? 'Skickar…' : 'Skicka feedback'}</span>
+            </button>
+          </form>
+
+          {history.length > 0 && (
+            <div className={`p-4 rounded-3xl border space-y-2 ${t.card}`}>
+              <h3 className={`font-extrabold text-xs ${t.textPrimary}`}>Din tidigare feedback</h3>
+              {history.slice(0, 5).map((h) => (
+                <div key={h.id} className={`p-2.5 rounded-xl border text-[11px] ${t.cardElevated}`}>
+                  <div className={`flex justify-between ${t.textMuted}`}>
+                    <span>{FEEDBACK_CATEGORIES.find((c) => c.id === h.category)?.label}{h.rating ? ` • ${h.rating}/5` : ''}</span>
+                    <span>{new Date(h.createdAt).toLocaleDateString('sv-SE')}</span>
+                  </div>
+                  <p className={`mt-1 line-clamp-2 ${t.textSecondary}`}>{h.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       );
     }
