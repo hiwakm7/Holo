@@ -2099,11 +2099,28 @@
     }
 
     // --- FEEDBACK ---
-    // Fyll i en av dessa för att ta emot feedback:
-    // FEEDBACK_ENDPOINT: adress som tar emot JSON via POST (t.ex. ett Formspree-formulär)
-    // FEEDBACK_EMAIL: används som reserv, öppnar ett färdigt mejl i användarens e-postapp
-    const FEEDBACK_ENDPOINT = '';
+    // Feedback sparas i Supabase (tabellen skapas med supabase/feedback.sql).
+    // Fyll i från Supabase: Project Settings -> API. Nyckeln är den publika
+    // anon/publishable-nyckeln, aldrig service_role/secret.
+    const SUPABASE_URL = '';
+    const SUPABASE_ANON_KEY = '';
+    const FEEDBACK_ENDPOINT = SUPABASE_URL ? `${SUPABASE_URL.replace(/\/$/, '')}/rest/v1/feedback` : '';
     const FEEDBACK_EMAIL = '';
+    const FEEDBACK_CLIENT_KEY = 'holo_client_id_v1';
+
+    // Slumpat id per enhet, så att flera svar från samma enhet kan grupperas utan att veta vem det är
+    const getClientId = () => {
+      try {
+        let id = localStorage.getItem(FEEDBACK_CLIENT_KEY);
+        if (!id) {
+          id = (crypto.randomUUID && crypto.randomUUID()) || createId('client');
+          localStorage.setItem(FEEDBACK_CLIENT_KEY, id);
+        }
+        return id;
+      } catch {
+        return null;
+      }
+    };
     const FEEDBACK_STORAGE_KEY = 'holo_feedback_v1';
     const FEEDBACK_CATEGORIES = [
       { id: 'idea', label: 'Förslag', icon: 'lightbulb' },
@@ -2158,8 +2175,23 @@
           if (FEEDBACK_ENDPOINT) {
             const res = await fetch(FEEDBACK_ENDPOINT, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-              body: JSON.stringify(entry)
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: SUPABASE_ANON_KEY,
+                Prefer: 'return=minimal'
+              },
+              body: JSON.stringify({
+                client_id: getClientId(),
+                category: entry.category,
+                rating: entry.rating,
+                message: entry.message,
+                email: entry.email,
+                consent: true,
+                usage: entry.usage,
+                app_version: String(entry.appVersion),
+                user_agent: entry.userAgent.slice(0, 500),
+                language: entry.language.slice(0, 20)
+              })
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
           } else if (FEEDBACK_EMAIL) {
@@ -2240,6 +2272,16 @@
               <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 accent-[#E2725B]" />
               <span>Jag godkänner att min feedback sparas och används för att utveckla Holo.</span>
             </label>
+
+            <details className={`text-[10px] ${t.textMuted}`}>
+              <summary className="cursor-pointer font-bold">Så hanteras dina uppgifter</summary>
+              <p className="mt-1">
+                Feedbacken sparas i en databas hos Supabase (EU-region) och läses bara av Holos utvecklare för att förbättra appen.
+                Vi sparar din text, kategori, betyg, e-post om du anger den, webbläsartyp, språk och ett slumpat id för din enhet.
+                Din ekonomi och dina poster stannar på din enhet; bara om du kryssar i anonym användningsdata skickas antal poster och
+                avrundade summor. Vill du att vi raderar din feedback, skicka en ny feedback och be om det.
+              </p>
+            </details>
 
             {error && <p className="text-[11px] font-bold text-red-500">{error}</p>}
             {!isConfigured && (
