@@ -34,10 +34,10 @@
   </script>
 
   <!-- React, ReactDOM, Babel & Lucide Icons via CDN (kräver inget byggsteg på GitHub) -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@8.1.9/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@1.94.0/dist/umd/lucide.min.js"></script>
 </head>
 <body class="font-sans antialiased">
   <div id="root"></div>
@@ -50,7 +50,9 @@
       const ref = useRef(null);
       useEffect(() => {
         if (!ref.current || !window.lucide) return;
-        const iconDef = window.lucide.icons[name];
+        // Lucide exporterar ikoner i PascalCase (t.ex. 'book-open' -> 'BookOpen')
+        const pascalName = name.replace(/(^|-)([a-z0-9])/g, (_, __, c) => c.toUpperCase());
+        const iconDef = window.lucide.icons[pascalName] || window.lucide.icons[name];
         if (!iconDef) return;
         const svg = window.lucide.createElement(iconDef);
         svg.setAttribute('class', className);
@@ -108,38 +110,64 @@
     };
 
     // --- SKATTETABELL 32 BERÄKNING (BRUTTO -> NETTO) ---
+    // Förenklad årsberäkning för den som inte fyllt 67 vid årets ingång.
+    // Uppdatera TAX_YEAR-värdena varje år (Skatteverket "Belopp och procent").
+    const TAX_YEAR = {
+      year: 2027,
+      prisbasbelopp: 59600, // SFS 2026:1779
+      skiktgrans: 660300, // SFS 2026:1919, 20 % statlig skatt över denna
+      municipalRate: 0.32, // Skattetabell 32 = 32 % kommunal + regional skatt
+      publicServiceRate: 0.01,
+      publicServiceMax: 1300,
+      burialRate: 0.0026
+    };
+
+    const roundUpTo100 = (v) => Math.ceil(v / 100) * 100;
+
+    // Grundavdrag enligt 63 kap. 3 § IL (uttryckt i prisbasbelopp)
+    const calculateBasicDeduction = (yearlyIncome, pbb) => {
+      const fi = yearlyIncome;
+      let ga;
+      if (fi <= 0.99 * pbb) ga = 0.423 * pbb;
+      else if (fi <= 2.72 * pbb) ga = 0.423 * pbb + 0.2 * (fi - 0.99 * pbb);
+      else if (fi <= 3.11 * pbb) ga = 0.77 * pbb;
+      else if (fi <= 7.88 * pbb) ga = 0.77 * pbb - 0.1 * (fi - 3.11 * pbb);
+      else ga = 0.293 * pbb;
+      return Math.min(fi, roundUpTo100(ga));
+    };
+
+    // Jobbskatteavdrag enligt 67 kap. 7 § IL (lydelse från 2026, prop. 2025/26:32)
+    const calculateEarnedIncomeCredit = (workIncome, basicDeduction, pbb, rate) => {
+      const ai = workIncome;
+      let base;
+      if (ai <= 0.91 * pbb) base = ai;
+      else if (ai <= 3.24 * pbb) base = 0.91 * pbb + 0.3874 * (ai - 0.91 * pbb);
+      else if (ai <= 8.08 * pbb) base = 1.813 * pbb + 0.251 * (ai - 3.24 * pbb);
+      else base = 3.027 * pbb;
+      return Math.max(0, (base - basicDeduction) * rate);
+    };
+
     const calculateNetFromTable32 = (grossMonthly) => {
       const gross = Number(grossMonthly) || 0;
       if (gross <= 0) return { gross: 0, net: 0, tax: 0, effectiveRate: 0 };
 
-      const yearlyGross = gross * 12;
-      if (yearlyGross <= 24800) return { gross, net: gross, tax: 0, effectiveRate: 0 };
+      const { prisbasbelopp: pbb, skiktgrans, municipalRate } = TAX_YEAR;
+      const yearlyGross = Math.floor((gross * 12) / 100) * 100;
 
-      const municipalRate = 0.3215;
-      let basicDeduction = 16800;
-      if (yearlyGross < 150000) basicDeduction = 44000;
-      else if (yearlyGross < 400000) basicDeduction = 24000;
+      const basicDeduction = calculateBasicDeduction(yearlyGross, pbb);
+      const taxable = Math.max(0, yearlyGross - basicDeduction);
 
-      const taxableMunicipal = Math.max(0, yearlyGross - basicDeduction);
-      let yearlyTax = taxableMunicipal * municipalRate;
+      const municipalTax = taxable * municipalRate;
+      const earnedIncomeCredit = Math.min(
+        municipalTax,
+        calculateEarnedIncomeCredit(yearlyGross, basicDeduction, pbb, municipalRate)
+      );
+      const stateTax = Math.max(0, taxable - skiktgrans) * 0.2;
+      const fees =
+        Math.min(TAX_YEAR.publicServiceMax, taxable * TAX_YEAR.publicServiceRate) +
+        taxable * TAX_YEAR.burialRate;
 
-      let earnedIncomeCredit = 0;
-      if (yearlyGross <= 150000) {
-        earnedIncomeCredit = (yearlyGross - 24800) * 0.28;
-      } else if (yearlyGross <= 420000) {
-        earnedIncomeCredit = 35000 + (yearlyGross - 150000) * 0.065;
-      } else {
-        earnedIncomeCredit = 52550;
-      }
-
-      yearlyTax = Math.max(0, yearlyTax - earnedIncomeCredit);
-
-      const stateTaxThreshold = 643100;
-      if (yearlyGross > stateTaxThreshold) {
-        yearlyTax += (yearlyGross - stateTaxThreshold) * 0.2;
-      }
-
-      yearlyTax += Math.min(1300, yearlyGross * 0.0025) + yearlyGross * 0.0026;
+      const yearlyTax = Math.max(0, municipalTax - earnedIncomeCredit + stateTax + fees);
 
       const monthlyTax = Math.min(gross, Math.round(yearlyTax / 12));
       const monthlyNet = Math.max(0, Math.round(gross - monthlyTax));
