@@ -71,6 +71,9 @@
       }).format(Math.round(amount || 0));
     };
 
+    const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const onlyObjects = (list) => list.filter(isPlainObject);
+
     const createId = (prefix = 'id') =>
       `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -380,13 +383,16 @@
         }
       }, []);
 
+      // Sparade knappval (flikar, filter och reglage) så att appen öppnas där du var
+      const savedUi = saved?.ui || {};
+
       const [darkMode, setDarkMode] = useState(saved?.darkMode ?? false);
       const [showDemoBanner, setShowDemoBanner] = useState(saved?.showDemoBanner ?? true);
       const [isAdvancedMode, setIsAdvancedMode] = useState(saved?.isAdvancedMode ?? false);
-      const [activeTab, setActiveTab] = useState('home');
-      const [economySubTab, setEconomySubTab] = useState('budget');
-      const [savingsSubTab, setSavingsSubTab] = useState('goals');
-      const [learnSubTab, setLearnSubTab] = useState('quiz');
+      const [activeTab, setActiveTab] = useState(savedUi.activeTab ?? 'home');
+      const [economySubTab, setEconomySubTab] = useState(savedUi.economySubTab ?? 'budget');
+      const [savingsSubTab, setSavingsSubTab] = useState(savedUi.savingsSubTab ?? 'goals');
+      const [learnSubTab, setLearnSubTab] = useState(savedUi.learnSubTab ?? 'quiz');
       const [menuSubView, setMenuSubView] = useState('root');
       const [viewMode, setViewMode] = useState(saved?.viewMode || 'shared');
 
@@ -398,30 +404,30 @@
       const [debts, setDebts] = useState(saved?.debts || []);
       const [goalsByScope, setGoalsByScope] = useState(saved?.goalsByScope || {});
       const [completedTips, setCompletedTips] = useState(saved?.completedTips || []);
-      const [budgetFilter, setBudgetFilter] = useState('all');
+      const [budgetFilter, setBudgetFilter] = useState(savedUi.budgetFilter ?? 'all');
 
       const [quizAnswers, setQuizAnswers] = useState(saved?.quizAnswers || {});
       const [pauseItems, setPauseItems] = useState(saved?.pauseItems || []);
       const [newPauseName, setNewPauseName] = useState('');
       const [newPausePrice, setNewPausePrice] = useState('');
-      const [econFilter, setEconFilter] = useState('Alla');
-      const [expandedGuideId, setExpandedGuideId] = useState('micro-1');
+      const [econFilter, setEconFilter] = useState(savedUi.econFilter ?? 'Alla');
+      const [expandedGuideId, setExpandedGuideId] = useState(savedUi.expandedGuideId ?? 'micro-1');
 
-      const [debtStrategy, setDebtStrategy] = useState('avalanche');
-      const [extraMonthlyPayment, setExtraMonthlyPayment] = useState(0);
-      const [snowballMonthlySave, setSnowballMonthlySave] = useState(1000);
-      const [snowballYears, setSnowballYears] = useState(10);
-      const [snowballReturnRate, setSnowballReturnRate] = useState(7.0);
+      const [debtStrategy, setDebtStrategy] = useState(savedUi.debtStrategy ?? 'avalanche');
+      const [extraMonthlyPayment, setExtraMonthlyPayment] = useState(savedUi.extraMonthlyPayment ?? 0);
+      const [snowballMonthlySave, setSnowballMonthlySave] = useState(savedUi.snowballMonthlySave ?? 1000);
+      const [snowballYears, setSnowballYears] = useState(savedUi.snowballYears ?? 10);
+      const [snowballReturnRate, setSnowballReturnRate] = useState(savedUi.snowballReturnRate ?? 7.0);
 
       const [stressParams, setStressParams] = useState(
         saved?.stressParams || { bufferSavings: 0, mortgageBalance: 0 }
       );
-      const [rateHike, setRateHike] = useState(2.0);
-      const [extraUtilitiesCost, setExtraUtilitiesCost] = useState(1000);
-      const [incomeDropPercent, setIncomeDropPercent] = useState(10);
+      const [rateHike, setRateHike] = useState(savedUi.rateHike ?? 2.0);
+      const [extraUtilitiesCost, setExtraUtilitiesCost] = useState(savedUi.extraUtilitiesCost ?? 1000);
+      const [incomeDropPercent, setIncomeDropPercent] = useState(savedUi.incomeDropPercent ?? 10);
 
-      const [selectedDealCategory, setSelectedDealCategory] = useState('Alla');
-      const [onlyNoBinding, setOnlyNoBinding] = useState(false);
+      const [selectedDealCategory, setSelectedDealCategory] = useState(savedUi.selectedDealCategory ?? 'Alla');
+      const [onlyNoBinding, setOnlyNoBinding] = useState(savedUi.onlyNoBinding ?? false);
 
       const [activeSheet, setActiveSheet] = useState(null);
       const [editingItem, setEditingItem] = useState(null);
@@ -434,6 +440,11 @@
       });
       const [celebrationToast, setCelebrationToast] = useState(null);
       const fileInputRef = useRef(null);
+
+      // Om en sparad eller importerad vy pekar på en person som inte finns längre, visa hushållet
+      useEffect(() => {
+        if (viewMode !== 'shared' && !members.some((m) => m.id === viewMode)) setViewMode('shared');
+      }, [viewMode, members]);
 
       // PWA INSTALLATIONSSTÖD
       const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
@@ -489,7 +500,26 @@
               completedTips,
               stressParams,
               quizAnswers,
-              pauseItems
+              pauseItems,
+              ui: {
+                activeTab,
+                economySubTab,
+                savingsSubTab,
+                learnSubTab,
+                budgetFilter,
+                econFilter,
+                expandedGuideId,
+                debtStrategy,
+                extraMonthlyPayment,
+                snowballMonthlySave,
+                snowballYears,
+                snowballReturnRate,
+                rateHike,
+                extraUtilitiesCost,
+                incomeDropPercent,
+                selectedDealCategory,
+                onlyNoBinding
+              }
             })
           );
         } catch {}
@@ -508,7 +538,24 @@
         completedTips,
         stressParams,
         quizAnswers,
-        pauseItems
+        pauseItems,
+        activeTab,
+        economySubTab,
+        savingsSubTab,
+        learnSubTab,
+        budgetFilter,
+        econFilter,
+        expandedGuideId,
+        debtStrategy,
+        extraMonthlyPayment,
+        snowballMonthlySave,
+        snowballYears,
+        snowballReturnRate,
+        rateHike,
+        extraUtilitiesCost,
+        incomeDropPercent,
+        selectedDealCategory,
+        onlyNoBinding
       ]);
 
       const triggerCelebration = (title, subtitle) => {
@@ -595,14 +642,14 @@
         reader.onload = (ev) => {
           try {
             const data = JSON.parse(ev.target?.result || '{}');
-            if (Array.isArray(data.members)) setMembers(data.members);
-            if (Array.isArray(data.incomes)) setIncomes(data.incomes);
-            if (Array.isArray(data.budgetItems)) setBudgetItems(data.budgetItems);
-            if (Array.isArray(data.contracts)) setContracts(data.contracts);
-            if (Array.isArray(data.subscriptions)) setSubscriptions(data.subscriptions);
-            if (Array.isArray(data.debts)) setDebts(data.debts);
-            if (data.goalsByScope) setGoalsByScope(data.goalsByScope);
-            if (data.stressParams) setStressParams(data.stressParams);
+            if (Array.isArray(data.members)) setMembers(onlyObjects(data.members));
+            if (Array.isArray(data.incomes)) setIncomes(onlyObjects(data.incomes));
+            if (Array.isArray(data.budgetItems)) setBudgetItems(onlyObjects(data.budgetItems));
+            if (Array.isArray(data.contracts)) setContracts(onlyObjects(data.contracts));
+            if (Array.isArray(data.subscriptions)) setSubscriptions(onlyObjects(data.subscriptions));
+            if (Array.isArray(data.debts)) setDebts(onlyObjects(data.debts));
+            if (isPlainObject(data.goalsByScope)) setGoalsByScope(data.goalsByScope);
+            if (isPlainObject(data.stressParams)) setStressParams(data.stressParams);
             setActiveSheet(null);
             triggerCelebration('Säkerhetskopia inläst!', 'Alla dina siffror är återställda.');
           } catch {
