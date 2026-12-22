@@ -5,13 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#E2725B" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Holo" />
   <title>Holo – Din Stöttande Ekonomicoach</title>
 
   <!-- Appikon & Webbapp-manifest för GitHub Pages -->
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="manifest" href="./manifest.json" />
 
   <!-- Google Font: Inter -->
@@ -41,6 +43,15 @@
 </head>
 <body class="font-sans antialiased">
   <div id="root"></div>
+
+  <script>
+    // Registrera service worker (krävs för installation och offline)
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo, useRef } = React;
@@ -389,7 +400,12 @@
       const [darkMode, setDarkMode] = useState(saved?.darkMode ?? false);
       const [showDemoBanner, setShowDemoBanner] = useState(saved?.showDemoBanner ?? true);
       const [isAdvancedMode, setIsAdvancedMode] = useState(saved?.isAdvancedMode ?? false);
-      const [activeTab, setActiveTab] = useState(savedUi.activeTab ?? 'home');
+      const [activeTab, setActiveTab] = useState(() => {
+        const fromUrl = new URLSearchParams(location.search).get('tab');
+        const allowed = ['home', 'budget', 'learn', 'feedback', 'menu'];
+        if (allowed.includes(fromUrl)) return fromUrl;
+        return allowed.includes(savedUi.activeTab) ? savedUi.activeTab : 'home';
+      });
       const [economySubTab, setEconomySubTab] = useState(savedUi.economySubTab ?? 'budget');
       const [savingsSubTab, setSavingsSubTab] = useState(savedUi.savingsSubTab ?? 'goals');
       const [learnSubTab, setLearnSubTab] = useState(savedUi.learnSubTab ?? 'quiz');
