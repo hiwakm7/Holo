@@ -1,6 +1,6 @@
 // Holo service worker: gör appen installerbar och användbar offline.
 // Höj CACHE_VERSION när appens filer ändras så att gamla cachar rensas.
-const CACHE_VERSION = 'holo-v2';
+const CACHE_VERSION = 'holo-v3';
 const APP_SHELL = [
   './',
   './index.html',
