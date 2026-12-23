@@ -1,6 +1,7 @@
 // Holo service worker: gör appen installerbar och användbar offline.
-// Höj CACHE_VERSION när appens filer ändras så att gamla cachar rensas.
-const CACHE_VERSION = 'holo-v5';
+// Appens egna filer hämtas alltid färskt när du är online (se fetch nedan).
+// Höj CACHE_VERSION bara om listan APP_SHELL ändras.
+const CACHE_VERSION = 'holo-v6';
 const APP_SHELL = [
   './',
   './index.html',
@@ -50,12 +51,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Sidan själv: nätet först så att uppdateringar kommer fram, cachen om du är offline
-  if (request.mode === 'navigate') {
+  // Appens egna filer (sidan, bilder, ikoner, manifest): alltid senaste versionen när du är
+  // online (förbi webbläsarens HTTP-cache), och sparad kopia när du är offline.
+  // Därför slår varje ny publicering igenom direkt för alla, utan att CACHE_VERSION behöver ändras.
+  if (url.origin === self.location.origin) {
+    const cacheKey = request.mode === 'navigate' ? './index.html' : request;
     event.respondWith(
-      fetch(request)
-        .then((res) => putInCache('./index.html', res))
-        .catch(() => caches.match('./index.html'))
+      fetch(request, { cache: 'no-cache' })
+        .then((res) => putInCache(cacheKey, res))
+        .catch(() => caches.match(cacheKey, { ignoreSearch: true }))
     );
     return;
   }
@@ -66,7 +70,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Övrigt (egna filer, Tailwind, typsnitt): visa cachen direkt och uppdatera i bakgrunden
+  // Övrigt (Tailwind, typsnitt): visa cachen direkt och uppdatera i bakgrunden
   event.respondWith(
     caches.match(request).then((hit) => {
       const network = fetch(request)

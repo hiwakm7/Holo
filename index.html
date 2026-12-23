@@ -46,9 +46,28 @@
 
   <script>
     // Registrera service worker (krävs för installation och offline)
+    // och se till att alla som använder länken automatiskt får senaste versionen
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      window.addEventListener('load', async () => {
+        try {
+          const hadController = Boolean(navigator.serviceWorker.controller);
+          const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+
+          // Leta efter ny version när appen öppnas, när den visas igen och en gång i timmen
+          const checkForUpdate = () => reg.update().catch(() => {});
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkForUpdate();
+          });
+          setInterval(checkForUpdate, 60 * 60 * 1000);
+
+          // När en ny version tagit över: ladda om en gång (dina data ligger kvar i webbläsaren)
+          let reloading = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (!hadController || reloading) return;
+            reloading = true;
+            window.location.reload();
+          });
+        } catch {}
       });
     }
   </script>
