@@ -1,0 +1,117 @@
+{
+  "_info": "Erbjudanden du lägger in för hand. Fyll i affiliateUrl med spårningslänken från nätverket (Adtraction, Tradedoubler m.fl.). Ändra monthlyPrice när priset ändras, eller låt ett flöde i sources.json ta över.",
+  "offers": [
+    {
+      "id": "offer-mob-1",
+      "category": "Mobilabonnemang",
+      "provider": "Hallon",
+      "planName": "Mobil 25 GB – Fri surf på sociala medier",
+      "monthlyPrice": 149,
+      "bindingMonths": 0,
+      "badge": "Mest prisvärd",
+      "highlights": [
+        "Ingen bindningstid",
+        "Spara oanvänd surf upp till 100 GB",
+        "Fria samtal & SMS i EU"
+      ],
+      "affiliateUrl": "",
+      "network": ""
+    },
+    {
+      "id": "offer-mob-2",
+      "category": "Mobilabonnemang",
+      "provider": "Vimla",
+      "planName": "Mobil 20 GB – 5G-nät",
+      "monthlyPrice": 160,
+      "bindingMonths": 0,
+      "badge": "Toppbetyg",
+      "highlights": [
+        "Ingen bindningstid eller uppsägningstid",
+        "Pausa abonnemanget när du vill",
+        "Telenors 5G-nät"
+      ],
+      "affiliateUrl": "",
+      "network": ""
+    },
+    {
+      "id": "offer-net-1",
+      "category": "Bredband & Nät",
+      "provider": "Inleed",
+      "planName": "Fiber 250/250 Mbit/s",
+      "monthlyPrice": 319,
+      "bindingMonths": 0,
+      "badge": "Lägst pris",
+      "highlights": [
+        "Ingen bindningstid",
+        "Fast IP-adress ingår",
+        "Svensk kundservice"
+      ],
+      "affiliateUrl": "",
+      "network": ""
+    },
+    {
+      "id": "offer-net-2",
+      "category": "Bredband & Nät",
+      "provider": "Bahnhof",
+      "planName": "Fiber 250/250 Mbit/s + Integritetsskydd",
+      "monthlyPrice": 349,
+      "bindingMonths": 0,
+      "badge": "Populärast",
+      "highlights": [
+        "Gratis VPN & integritetsskydd",
+        "Ingen bindningstid",
+        "Hög driftsäkerhet"
+      ],
+      "affiliateUrl": "",
+      "network": ""
+    },
+    {
+      "id": "offer-el-1",
+      "category": "Elavtal",
+      "provider": "Tibber",
+      "planName": "Timprisavtal – Smart elstyrning utan påslag",
+      "monthlyPrice": 690,
+      "bindingMonths": 0,
+      "badge": "Smartast",
+      "highlights": [
+        "Inköpspris timme för timme",
+        "Ingen bindningstid",
+        "Sänk elkostnaden automatiskt"
+      ],
+      "affiliateUrl": "",
+      "network": ""
+    },
+    {
+      "id": "offer-el-2",
+      "category": "Elavtal",
+      "provider": "Greenely",
+      "planName": "100 % Förnybar el till inköpspris",
+      "monthlyPrice": 720,
+      "bindingMonths": 0,
+      "badge": "Grön el",
+      "highlights": [
+        "69 kr/mån + spotpris",
+        "Ingen bindningstid",
+        "Smart elöversikt"
+      ],
+      "affiliateUrl": "",
+      "network": ""
+    },
+    {
+      "id": "offer-ins-1",
+      "category": "Försäkringar",
+      "provider": "Hedvig",
+      "planName": "Hemförsäkring Villa / Bostadsrätt + Allrisk",
+      "monthlyPrice": 189,
+      "bindingMonths": 0,
+      "badge": "Snabbast skadereglering",
+      "highlights": [
+        "Ingen bindningstid",
+        "Drulle/allrisk ingår",
+        "Skadeanmälan på minuter i appen"
+      ],
+      "affiliateUrl": "",
+      "network": ""
+    }
+  ]
+}
