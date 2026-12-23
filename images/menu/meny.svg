@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="96 84 320 344">
+  <defs>
+    <linearGradient id="holoBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDF4F0" />
+      <stop offset="100%" stop-color="#FCE3D8" />
+    </linearGradient>
+    <radialGradient id="holoPeach" cx="38%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#FFD3B8" />
+      <stop offset="45%" stop-color="#F4A27F" />
+      <stop offset="100%" stop-color="#E2725B" />
+    </radialGradient>
+    <linearGradient id="holoLeaf" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9DBB7E" />
+      <stop offset="100%" stop-color="#5F8A4E" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Persika -->
+  <path d="M256 168
+           C 214 132, 120 146, 112 250
+           C 104 352, 186 420, 256 420
+           C 326 420, 408 352, 400 250
+           C 392 146, 298 132, 256 168 Z"
+        fill="url(#holoPeach)" />
+  <!-- Fåra -->
+  <path d="M256 172 C 236 240, 238 340, 262 414" fill="none" stroke="#C85A44" stroke-opacity="0.45" stroke-width="10" stroke-linecap="round" />
+  <!-- Glans -->
+  <ellipse cx="184" cy="236" rx="30" ry="46" transform="rotate(-25 184 236)" fill="#FFFFFF" fill-opacity="0.35" />
+  <!-- Stjälk och blad -->
+  <path d="M256 170 C 254 150, 248 132, 238 118" fill="none" stroke="#6B4A3A" stroke-width="10" stroke-linecap="round" />
+  <path d="M252 142 C 282 96, 344 88, 372 108 C 344 148, 290 160, 252 142 Z" fill="url(#holoLeaf)" />
+  <path d="M258 140 C 292 122, 328 112, 362 108" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round" />
+</svg>

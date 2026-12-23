@@ -5,13 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#E2725B" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Holo" />
   <title>Holo – Din Stöttande Ekonomicoach</title>
 
   <!-- Appikon & Webbapp-manifest för GitHub Pages -->
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="manifest" href="./manifest.json" />
 
   <!-- Google Font: Inter -->
@@ -34,13 +36,41 @@
   </script>
 
   <!-- React, ReactDOM, Babel & Lucide Icons via CDN (kräver inget byggsteg på GitHub) -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@8.1.9/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@1.94.0/dist/umd/lucide.min.js"></script>
 </head>
 <body class="font-sans antialiased">
   <div id="root"></div>
+
+  <script>
+    // Registrera service worker (krävs för installation och offline)
+    // och se till att alla som använder länken automatiskt får senaste versionen
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', async () => {
+        try {
+          const hadController = Boolean(navigator.serviceWorker.controller);
+          const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+
+          // Leta efter ny version när appen öppnas, när den visas igen och en gång i timmen
+          const checkForUpdate = () => reg.update().catch(() => {});
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkForUpdate();
+          });
+          setInterval(checkForUpdate, 60 * 60 * 1000);
+
+          // När en ny version tagit över: ladda om en gång (dina data ligger kvar i webbläsaren)
+          let reloading = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (!hadController || reloading) return;
+            reloading = true;
+            window.location.reload();
+          });
+        } catch {}
+      });
+    }
+  </script>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo, useRef } = React;
@@ -50,7 +80,9 @@
       const ref = useRef(null);
       useEffect(() => {
         if (!ref.current || !window.lucide) return;
-        const iconDef = window.lucide.icons[name];
+        // Lucide exporterar ikoner i PascalCase (t.ex. 'book-open' -> 'BookOpen')
+        const pascalName = name.replace(/(^|-)([a-z0-9])/g, (_, __, c) => c.toUpperCase());
+        const iconDef = window.lucide.icons[pascalName] || window.lucide.icons[name];
         if (!iconDef) return;
         const svg = window.lucide.createElement(iconDef);
         svg.setAttribute('class', className);
@@ -68,6 +100,9 @@
         maximumFractionDigits: 0
       }).format(Math.round(amount || 0));
     };
+
+    const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const onlyObjects = (list) => list.filter(isPlainObject);
 
     const createId = (prefix = 'id') =>
       `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -108,38 +143,64 @@
     };
 
     // --- SKATTETABELL 32 BERÄKNING (BRUTTO -> NETTO) ---
+    // Förenklad årsberäkning för den som inte fyllt 67 vid årets ingång.
+    // Uppdatera TAX_YEAR-värdena varje år (Skatteverket "Belopp och procent").
+    const TAX_YEAR = {
+      year: 2027,
+      prisbasbelopp: 59600, // SFS 2026:1779
+      skiktgrans: 660300, // SFS 2026:1919, 20 % statlig skatt över denna
+      municipalRate: 0.32, // Skattetabell 32 = 32 % kommunal + regional skatt
+      publicServiceRate: 0.01,
+      publicServiceMax: 1300,
+      burialRate: 0.0026
+    };
+
+    const roundUpTo100 = (v) => Math.ceil(v / 100) * 100;
+
+    // Grundavdrag enligt 63 kap. 3 § IL (uttryckt i prisbasbelopp)
+    const calculateBasicDeduction = (yearlyIncome, pbb) => {
+      const fi = yearlyIncome;
+      let ga;
+      if (fi <= 0.99 * pbb) ga = 0.423 * pbb;
+      else if (fi <= 2.72 * pbb) ga = 0.423 * pbb + 0.2 * (fi - 0.99 * pbb);
+      else if (fi <= 3.11 * pbb) ga = 0.77 * pbb;
+      else if (fi <= 7.88 * pbb) ga = 0.77 * pbb - 0.1 * (fi - 3.11 * pbb);
+      else ga = 0.293 * pbb;
+      return Math.min(fi, roundUpTo100(ga));
+    };
+
+    // Jobbskatteavdrag enligt 67 kap. 7 § IL (lydelse från 2026, prop. 2025/26:32)
+    const calculateEarnedIncomeCredit = (workIncome, basicDeduction, pbb, rate) => {
+      const ai = workIncome;
+      let base;
+      if (ai <= 0.91 * pbb) base = ai;
+      else if (ai <= 3.24 * pbb) base = 0.91 * pbb + 0.3874 * (ai - 0.91 * pbb);
+      else if (ai <= 8.08 * pbb) base = 1.813 * pbb + 0.251 * (ai - 3.24 * pbb);
+      else base = 3.027 * pbb;
+      return Math.max(0, (base - basicDeduction) * rate);
+    };
+
     const calculateNetFromTable32 = (grossMonthly) => {
       const gross = Number(grossMonthly) || 0;
       if (gross <= 0) return { gross: 0, net: 0, tax: 0, effectiveRate: 0 };
 
-      const yearlyGross = gross * 12;
-      if (yearlyGross <= 24800) return { gross, net: gross, tax: 0, effectiveRate: 0 };
+      const { prisbasbelopp: pbb, skiktgrans, municipalRate } = TAX_YEAR;
+      const yearlyGross = Math.floor((gross * 12) / 100) * 100;
 
-      const municipalRate = 0.3215;
-      let basicDeduction = 16800;
-      if (yearlyGross < 150000) basicDeduction = 44000;
-      else if (yearlyGross < 400000) basicDeduction = 24000;
+      const basicDeduction = calculateBasicDeduction(yearlyGross, pbb);
+      const taxable = Math.max(0, yearlyGross - basicDeduction);
 
-      const taxableMunicipal = Math.max(0, yearlyGross - basicDeduction);
-      let yearlyTax = taxableMunicipal * municipalRate;
+      const municipalTax = taxable * municipalRate;
+      const earnedIncomeCredit = Math.min(
+        municipalTax,
+        calculateEarnedIncomeCredit(yearlyGross, basicDeduction, pbb, municipalRate)
+      );
+      const stateTax = Math.max(0, taxable - skiktgrans) * 0.2;
+      const fees =
+        Math.min(TAX_YEAR.publicServiceMax, taxable * TAX_YEAR.publicServiceRate) +
+        taxable * TAX_YEAR.burialRate;
 
-      let earnedIncomeCredit = 0;
-      if (yearlyGross <= 150000) {
-        earnedIncomeCredit = (yearlyGross - 24800) * 0.28;
-      } else if (yearlyGross <= 420000) {
-        earnedIncomeCredit = 35000 + (yearlyGross - 150000) * 0.065;
-      } else {
-        earnedIncomeCredit = 52550;
-      }
-
-      yearlyTax = Math.max(0, yearlyTax - earnedIncomeCredit);
-
-      const stateTaxThreshold = 643100;
-      if (yearlyGross > stateTaxThreshold) {
-        yearlyTax += (yearlyGross - stateTaxThreshold) * 0.2;
-      }
-
-      yearlyTax += Math.min(1300, yearlyGross * 0.0025) + yearlyGross * 0.0026;
+      const yearlyTax = Math.max(0, municipalTax - earnedIncomeCredit + stateTax + fees);
 
       const monthlyTax = Math.min(gross, Math.round(yearlyTax / 12));
       const monthlyNet = Math.max(0, Math.round(gross - monthlyTax));
@@ -244,6 +305,54 @@
     ];
 
     const DEAL_CATEGORIES = ['Alla', 'Elavtal', 'Mobilabonnemang', 'Bredband & Nät', 'Försäkringar'];
+    const DEAL_CATEGORY_IMAGES = {
+      Alla: './images/categories/alla.svg',
+      Elavtal: './images/categories/el.svg',
+      Mobilabonnemang: './images/categories/mobil.svg',
+      'Bredband & Nät': './images/categories/bredband.svg',
+      Försäkringar: './images/categories/forsakring.svg'
+    };
+
+    // Leverantörslogotyper: lägg en fil i images/logos/ med leverantörens namn i gemener
+    // utan mellanslag och å/ä/ö, t.ex. images/logos/hallon.svg (eller .png, ändra då LOGO_EXT).
+    // Saknas filen visas en rund bokstavsikon istället.
+    const LOGO_EXT = 'svg';
+    const providerSlug = (name) =>
+      String(name || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+
+    const ProviderLogo = ({ name, logo, className = 'h-10 w-10' }) => {
+      const [failed, setFailed] = useState(false);
+      const src = logo || `./images/logos/${providerSlug(name)}.${LOGO_EXT}`;
+      if (!failed) {
+        return (
+          <img
+            src={src}
+            alt={`${name} logotyp`}
+            onError={() => setFailed(true)}
+            className={`${className} rounded-2xl object-contain bg-white border border-[#EED3CA] p-1 shrink-0`}
+          />
+        );
+      }
+      const initials = String(name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+      return (
+        <div className={`${className} rounded-2xl shrink-0 flex items-center justify-center font-extrabold text-sm text-white bg-gradient-to-br from-[#E2725B] to-[#F0A484]`}>
+          {initials}
+        </div>
+      );
+    };
+
+    const DEAL_CATEGORY_ICONS = {
+      Alla: 'layout-grid',
+      Elavtal: 'zap',
+      Mobilabonnemang: 'smartphone',
+      'Bredband & Nät': 'wifi',
+      Försäkringar: 'shield'
+    };
 
     const getFutureDate = (daysFromNow) => {
       const d = new Date();
@@ -352,13 +461,21 @@
         }
       }, []);
 
+      // Sparade knappval (flikar, filter och reglage) så att appen öppnas där du var
+      const savedUi = saved?.ui || {};
+
       const [darkMode, setDarkMode] = useState(saved?.darkMode ?? false);
       const [showDemoBanner, setShowDemoBanner] = useState(saved?.showDemoBanner ?? true);
       const [isAdvancedMode, setIsAdvancedMode] = useState(saved?.isAdvancedMode ?? false);
-      const [activeTab, setActiveTab] = useState('home');
-      const [economySubTab, setEconomySubTab] = useState('budget');
-      const [savingsSubTab, setSavingsSubTab] = useState('goals');
-      const [learnSubTab, setLearnSubTab] = useState('quiz');
+      const [activeTab, setActiveTab] = useState(() => {
+        const fromUrl = new URLSearchParams(location.search).get('tab');
+        const allowed = ['home', 'budget', 'learn', 'feedback', 'menu'];
+        if (allowed.includes(fromUrl)) return fromUrl;
+        return allowed.includes(savedUi.activeTab) ? savedUi.activeTab : 'home';
+      });
+      const [economySubTab, setEconomySubTab] = useState(savedUi.economySubTab ?? 'budget');
+      const [savingsSubTab, setSavingsSubTab] = useState(savedUi.savingsSubTab ?? 'goals');
+      const [learnSubTab, setLearnSubTab] = useState(savedUi.learnSubTab ?? 'quiz');
       const [menuSubView, setMenuSubView] = useState('root');
       const [viewMode, setViewMode] = useState(saved?.viewMode || 'shared');
 
@@ -370,30 +487,30 @@
       const [debts, setDebts] = useState(saved?.debts || []);
       const [goalsByScope, setGoalsByScope] = useState(saved?.goalsByScope || {});
       const [completedTips, setCompletedTips] = useState(saved?.completedTips || []);
-      const [budgetFilter, setBudgetFilter] = useState('all');
+      const [budgetFilter, setBudgetFilter] = useState(savedUi.budgetFilter ?? 'all');
 
       const [quizAnswers, setQuizAnswers] = useState(saved?.quizAnswers || {});
       const [pauseItems, setPauseItems] = useState(saved?.pauseItems || []);
       const [newPauseName, setNewPauseName] = useState('');
       const [newPausePrice, setNewPausePrice] = useState('');
-      const [econFilter, setEconFilter] = useState('Alla');
-      const [expandedGuideId, setExpandedGuideId] = useState('micro-1');
+      const [econFilter, setEconFilter] = useState(savedUi.econFilter ?? 'Alla');
+      const [expandedGuideId, setExpandedGuideId] = useState(savedUi.expandedGuideId ?? 'micro-1');
 
-      const [debtStrategy, setDebtStrategy] = useState('avalanche');
-      const [extraMonthlyPayment, setExtraMonthlyPayment] = useState(0);
-      const [snowballMonthlySave, setSnowballMonthlySave] = useState(1000);
-      const [snowballYears, setSnowballYears] = useState(10);
-      const [snowballReturnRate, setSnowballReturnRate] = useState(7.0);
+      const [debtStrategy, setDebtStrategy] = useState(savedUi.debtStrategy ?? 'avalanche');
+      const [extraMonthlyPayment, setExtraMonthlyPayment] = useState(savedUi.extraMonthlyPayment ?? 0);
+      const [snowballMonthlySave, setSnowballMonthlySave] = useState(savedUi.snowballMonthlySave ?? 1000);
+      const [snowballYears, setSnowballYears] = useState(savedUi.snowballYears ?? 10);
+      const [snowballReturnRate, setSnowballReturnRate] = useState(savedUi.snowballReturnRate ?? 7.0);
 
       const [stressParams, setStressParams] = useState(
         saved?.stressParams || { bufferSavings: 0, mortgageBalance: 0 }
       );
-      const [rateHike, setRateHike] = useState(2.0);
-      const [extraUtilitiesCost, setExtraUtilitiesCost] = useState(1000);
-      const [incomeDropPercent, setIncomeDropPercent] = useState(10);
+      const [rateHike, setRateHike] = useState(savedUi.rateHike ?? 2.0);
+      const [extraUtilitiesCost, setExtraUtilitiesCost] = useState(savedUi.extraUtilitiesCost ?? 1000);
+      const [incomeDropPercent, setIncomeDropPercent] = useState(savedUi.incomeDropPercent ?? 10);
 
-      const [selectedDealCategory, setSelectedDealCategory] = useState('Alla');
-      const [onlyNoBinding, setOnlyNoBinding] = useState(false);
+      const [selectedDealCategory, setSelectedDealCategory] = useState(savedUi.selectedDealCategory ?? 'Alla');
+      const [onlyNoBinding, setOnlyNoBinding] = useState(savedUi.onlyNoBinding ?? false);
 
       const [activeSheet, setActiveSheet] = useState(null);
       const [editingItem, setEditingItem] = useState(null);
@@ -406,6 +523,11 @@
       });
       const [celebrationToast, setCelebrationToast] = useState(null);
       const fileInputRef = useRef(null);
+
+      // Om en sparad eller importerad vy pekar på en person som inte finns längre, visa hushållet
+      useEffect(() => {
+        if (viewMode !== 'shared' && !members.some((m) => m.id === viewMode)) setViewMode('shared');
+      }, [viewMode, members]);
 
       // PWA INSTALLATIONSSTÖD
       const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
@@ -461,7 +583,26 @@
               completedTips,
               stressParams,
               quizAnswers,
-              pauseItems
+              pauseItems,
+              ui: {
+                activeTab,
+                economySubTab,
+                savingsSubTab,
+                learnSubTab,
+                budgetFilter,
+                econFilter,
+                expandedGuideId,
+                debtStrategy,
+                extraMonthlyPayment,
+                snowballMonthlySave,
+                snowballYears,
+                snowballReturnRate,
+                rateHike,
+                extraUtilitiesCost,
+                incomeDropPercent,
+                selectedDealCategory,
+                onlyNoBinding
+              }
             })
           );
         } catch {}
@@ -480,7 +621,24 @@
         completedTips,
         stressParams,
         quizAnswers,
-        pauseItems
+        pauseItems,
+        activeTab,
+        economySubTab,
+        savingsSubTab,
+        learnSubTab,
+        budgetFilter,
+        econFilter,
+        expandedGuideId,
+        debtStrategy,
+        extraMonthlyPayment,
+        snowballMonthlySave,
+        snowballYears,
+        snowballReturnRate,
+        rateHike,
+        extraUtilitiesCost,
+        incomeDropPercent,
+        selectedDealCategory,
+        onlyNoBinding
       ]);
 
       const triggerCelebration = (title, subtitle) => {
@@ -548,6 +706,30 @@
         triggerCelebration('Hushållet uppdaterat', 'Personen har tagits bort.');
       };
 
+      // Anonym användningsdata till feedback: bara antal, avrundade summor och inställningar
+      const getUsageSnapshot = () => {
+        const roundTo1000 = (v) => Math.round((Number(v) || 0) / 1000) * 1000;
+        const sum = (list, key) => list.reduce((acc, item) => acc + (Number(item?.[key]) || 0), 0);
+        return {
+          householdSize: members.length,
+          incomeCount: incomes.length,
+          budgetItemCount: budgetItems.length,
+          contractCount: contracts.length,
+          subscriptionCount: subscriptions.length,
+          debtCount: debts.length,
+          monthlyGrossIncomeRounded: roundTo1000(sum(incomes, 'amount')),
+          monthlyBudgetRounded: roundTo1000(sum(budgetItems, 'amount')),
+          totalDebtRounded: roundTo1000(sum(debts, 'balance')),
+          savingsGoalScopes: Object.keys(goalsByScope || {}).length,
+          quizAnswered: Object.keys(quizAnswers || {}).length,
+          completedTips: completedTips.length,
+          darkMode,
+          isAdvancedMode,
+          isAppInstalled,
+          lastTabs: { economySubTab, savingsSubTab, learnSubTab, debtStrategy }
+        };
+      };
+
       const handleExportBackup = () => {
         const payload = { members, incomes, budgetItems, contracts, subscriptions, debts, goalsByScope, stressParams };
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -567,14 +749,14 @@
         reader.onload = (ev) => {
           try {
             const data = JSON.parse(ev.target?.result || '{}');
-            if (Array.isArray(data.members)) setMembers(data.members);
-            if (Array.isArray(data.incomes)) setIncomes(data.incomes);
-            if (Array.isArray(data.budgetItems)) setBudgetItems(data.budgetItems);
-            if (Array.isArray(data.contracts)) setContracts(data.contracts);
-            if (Array.isArray(data.subscriptions)) setSubscriptions(data.subscriptions);
-            if (Array.isArray(data.debts)) setDebts(data.debts);
-            if (data.goalsByScope) setGoalsByScope(data.goalsByScope);
-            if (data.stressParams) setStressParams(data.stressParams);
+            if (Array.isArray(data.members)) setMembers(onlyObjects(data.members));
+            if (Array.isArray(data.incomes)) setIncomes(onlyObjects(data.incomes));
+            if (Array.isArray(data.budgetItems)) setBudgetItems(onlyObjects(data.budgetItems));
+            if (Array.isArray(data.contracts)) setContracts(onlyObjects(data.contracts));
+            if (Array.isArray(data.subscriptions)) setSubscriptions(onlyObjects(data.subscriptions));
+            if (Array.isArray(data.debts)) setDebts(onlyObjects(data.debts));
+            if (isPlainObject(data.goalsByScope)) setGoalsByScope(data.goalsByScope);
+            if (isPlainObject(data.stressParams)) setStressParams(data.stressParams);
             setActiveSheet(null);
             triggerCelebration('Säkerhetskopia inläst!', 'Alla dina siffror är återställda.');
           } catch {
@@ -1250,8 +1432,9 @@
                   </div>
 
                   <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-                    {[{ id: 'all', label: 'Alla' }, { id: 'fixed', label: 'Fasta' }, { id: 'variable', label: 'Rörliga' }, { id: 'savings', label: 'Sparande' }].map((f) => (
-                      <button key={f.id} onClick={() => setBudgetFilter(f.id)} className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border cursor-pointer ${budgetFilter === f.id ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                    {[{ id: 'all', label: 'Alla', icon: 'list' }, { id: 'fixed', label: 'Fasta', icon: 'lock' }, { id: 'variable', label: 'Rörliga', icon: 'shopping-cart' }, { id: 'savings', label: 'Sparande', icon: 'coins' }].map((f) => (
+                      <button key={f.id} onClick={() => setBudgetFilter(f.id)} className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border cursor-pointer flex items-center gap-1 ${budgetFilter === f.id ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                        <Icon name={f.icon} className="h-3 w-3" />
                         {f.label}
                       </button>
                     ))}
@@ -1317,8 +1500,9 @@
             {economySubTab === 'savings' && (
               <div className="space-y-4">
                 <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl border bg-[#E2725B]/10">
-                  {[{ id: 'goals', label: 'Sparmål' }, { id: 'deals', label: 'Prisförslag' }, { id: 'contracts', label: 'Avtal' }, { id: 'calendar', label: 'Kalender' }].map((sub) => (
-                    <button key={sub.id} onClick={() => setSavingsSubTab(sub.id)} className={`py-2 rounded-xl text-[11px] font-bold cursor-pointer ${savingsSubTab === sub.id ? `${t.card} ${t.primaryText} shadow-2xs` : t.textMuted}`}>
+                  {[{ id: 'goals', label: 'Sparmål', icon: 'target' }, { id: 'deals', label: 'Prisförslag', icon: 'tag' }, { id: 'contracts', label: 'Avtal', icon: 'file-text' }, { id: 'calendar', label: 'Kalender', icon: 'calendar' }].map((sub) => (
+                    <button key={sub.id} onClick={() => setSavingsSubTab(sub.id)} className={`py-2 rounded-xl text-[11px] font-bold cursor-pointer flex flex-col items-center gap-0.5 ${savingsSubTab === sub.id ? `${t.card} ${t.primaryText} shadow-2xs` : t.textMuted}`}>
+                      <Icon name={sub.icon} className="h-3.5 w-3.5" />
                       {sub.label}
                     </button>
                   ))}
@@ -1358,15 +1542,24 @@
                   <div className="space-y-3">
                     <div className="flex gap-1.5 overflow-x-auto pb-0.5">
                       {DEAL_CATEGORIES.map((cat) => (
-                        <button key={cat} onClick={() => setSelectedDealCategory(cat)} className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border whitespace-nowrap cursor-pointer ${selectedDealCategory === cat ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                        <button key={cat} onClick={() => setSelectedDealCategory(cat)} className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border whitespace-nowrap cursor-pointer flex items-center gap-1 ${selectedDealCategory === cat ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                          <Icon name={DEAL_CATEGORY_ICONS[cat] || 'tag'} className="h-3 w-3" />
                           {cat}
                         </button>
                       ))}
                     </div>
+                    <img
+                      src={DEAL_CATEGORY_IMAGES[selectedDealCategory] || DEAL_CATEGORY_IMAGES.Alla}
+                      alt={`Illustration: ${selectedDealCategory}`}
+                      width="320"
+                      height="160"
+                      className="w-full h-28 object-cover rounded-3xl"
+                    />
                     {filteredOffers.map((offer) => (
                       <div key={offer.id} className={`p-4 rounded-3xl border space-y-2.5 ${t.card}`}>
-                        <div className="flex items-start justify-between">
-                          <div>
+                        <div className="flex items-start justify-between gap-3">
+                          <ProviderLogo name={offer.provider} logo={offer.logo} />
+                          <div className="flex-1 min-w-0">
                             <span className={`px-2 py-0.5 rounded-lg text-[9px] font-bold border ${t.goldSoft}`}>{offer.category} • {offer.badge}</span>
                             <h3 className={`font-extrabold text-sm mt-1 ${t.textPrimary}`}>{offer.provider}</h3>
                             <p className={`text-[11px] ${t.textSecondary}`}>{offer.planName}</p>
@@ -1389,7 +1582,10 @@
                     </div>
                     {currentContracts.length === 0 ? <p className={`text-xs ${t.textMuted}`}>Inga avtal tillagda ännu.</p> : currentContracts.map((c) => (
                       <div key={c.id} className={`p-3 rounded-2xl border space-y-2 ${t.cardElevated}`}>
-                        <p className={`font-bold text-xs ${t.textPrimary}`}>{c.provider} ({c.category})</p>
+                        <div className="flex items-center gap-2">
+                          <ProviderLogo name={c.provider.split(' ')[0]} className="h-7 w-7" />
+                          <p className={`font-bold text-xs ${t.textPrimary}`}>{c.provider} ({c.category})</p>
+                        </div>
                         <button onClick={() => toggleContractOptimized(c.id)} className={`w-full py-2 rounded-xl text-xs font-bold border cursor-pointer ${c.optimized ? t.primarySoft : t.primaryBg}`}>
                           {c.optimized ? '✓ Sänkt & optimerat' : 'Markera som sänkt'}
                         </button>
@@ -1423,8 +1619,8 @@
             {economySubTab === 'debts' && (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl border bg-[#E2725B]/10">
-                  <button onClick={() => setDebtStrategy('avalanche')} className={`py-2 rounded-xl text-xs font-bold cursor-pointer ${debtStrategy === 'avalanche' ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Lavin (Amortering)</button>
-                  <button onClick={() => setDebtStrategy('snowball')} className={`py-2 rounded-xl text-xs font-bold cursor-pointer ${debtStrategy === 'snowball' ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Snöboll (Sparande)</button>
+                  <button onClick={() => setDebtStrategy('avalanche')} className={`py-2 rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5 ${debtStrategy === 'avalanche' ? `${t.card} ${t.primaryText}` : t.textMuted}`}><Icon name="mountain" className="h-3.5 w-3.5" />Lavin (Amortering)</button>
+                  <button onClick={() => setDebtStrategy('snowball')} className={`py-2 rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5 ${debtStrategy === 'snowball' ? `${t.card} ${t.primaryText}` : t.textMuted}`}><Icon name="snowflake" className="h-3.5 w-3.5" />Snöboll (Sparande)</button>
                 </div>
 
                 {debtStrategy === 'avalanche' ? (
@@ -1497,7 +1693,7 @@
               {[
                 { id: 'quiz', label: 'Veckans Quiz', icon: 'help-circle' },
                 { id: 'pause', label: 'Tänk efter', icon: 'pause-circle' },
-                { id: 'guides', label: 'Utbildning', icon: 'book-open' }
+                { id: 'guides', label: 'Utbildning', icon: 'graduation-cap' }
               ].map((sub) => (
                 <button
                   key={sub.id}
@@ -1598,8 +1794,9 @@
             {learnSubTab === 'guides' && (
               <div className="space-y-3">
                 <div className="flex gap-1.5">
-                  {['Alla', 'Mikroekonomi', 'Makroekonomi'].map((cat) => (
-                    <button key={cat} onClick={() => setEconFilter(cat)} className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${econFilter === cat ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                  {[['Alla', 'library'], ['Mikroekonomi', 'house'], ['Makroekonomi', 'globe']].map(([cat, icon]) => (
+                    <button key={cat} onClick={() => setEconFilter(cat)} className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer flex items-center gap-1 ${econFilter === cat ? t.primaryBg : `${t.cardElevated} ${t.textSecondary}`}`}>
+                      <Icon name={icon} className="h-3.5 w-3.5" />
                       {cat}
                     </button>
                   ))}
@@ -1653,6 +1850,14 @@
 
         return (
           <div className="space-y-3">
+            <div className={`p-4 rounded-3xl border flex items-center gap-3 ${t.card}`}>
+              <img src="./icon.svg" alt="Holo" width="56" height="56" className="h-14 w-14 rounded-2xl shadow-sm" />
+              <div>
+                <p className={`font-extrabold text-base leading-tight ${t.textPrimary}`}>Holo</p>
+                <p className={`text-[11px] font-medium ${t.primaryText}`}>Din stöttande ekonomicoach</p>
+              </div>
+            </div>
+
             <div className={`p-4 rounded-3xl border space-y-2.5 ${t.goldSoft}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -1842,11 +2047,11 @@
                     <h3 className={`font-bold text-base ${t.textPrimary}`}>Data & Säkerhetskopia</h3>
                     <button onClick={closeSheet} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button>
                   </div>
-                  <button onClick={handleExportBackup} className={`w-full py-3 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Ladda ner säkerhetskopia (.json)</button>
-                  <button onClick={() => fileInputRef.current?.click()} className={`w-full py-3 rounded-2xl border text-xs font-bold cursor-pointer ${t.cardElevated}`}>Läs in säkerhetskopia</button>
+                  <button onClick={handleExportBackup} className={`w-full py-3 rounded-2xl flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${t.primaryBg}`}><Icon name="download" className="h-3.5 w-3.5" />Ladda ner säkerhetskopia (.json)</button>
+                  <button onClick={() => fileInputRef.current?.click()} className={`w-full py-3 rounded-2xl flex items-center justify-center gap-1.5 border text-xs font-bold cursor-pointer ${t.cardElevated}`}><Icon name="upload" className="h-3.5 w-3.5" />Läs in säkerhetskopia</button>
                   <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
-                  <button onClick={handleResetToBlank} className={`w-full py-3 rounded-2xl border text-xs font-bold cursor-pointer ${t.goldSoft}`}>Rensa allt & börja från noll</button>
-                  <button onClick={handleRestoreDemo} className={`w-full py-3 rounded-2xl border text-xs font-bold cursor-pointer ${t.cardElevated}`}>Läs in exempeldata</button>
+                  <button onClick={handleResetToBlank} className={`w-full py-3 rounded-2xl flex items-center justify-center gap-1.5 border text-xs font-bold cursor-pointer ${t.goldSoft}`}><Icon name="trash-2" className="h-3.5 w-3.5" />Rensa allt & börja från noll</button>
+                  <button onClick={handleRestoreDemo} className={`w-full py-3 rounded-2xl flex items-center justify-center gap-1.5 border text-xs font-bold cursor-pointer ${t.cardElevated}`}><Icon name="sparkles" className="h-3.5 w-3.5" />Läs in exempeldata</button>
                 </div>
               )}
             </div>
@@ -1872,9 +2077,7 @@
             <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className={`h-9 w-9 rounded-xl flex items-center justify-center ${darkMode ? 'bg-[#F49580] text-[#1F1715]' : 'bg-[#E2725B] text-white'}`}>
-                    <Icon name="sparkles" className="h-5 w-5" />
-                  </div>
+                  <img src="./icon.svg" alt="Holo" width="36" height="36" className="h-9 w-9 rounded-xl" />
                   <div>
                     <span className={`font-extrabold text-lg tracking-tight block leading-none ${t.textPrimary}`}>Holo</span>
                     <span className={`text-[11px] font-medium ${t.primaryText}`}>Din ekonomicoach</span>
@@ -1883,17 +2086,18 @@
 
                 <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl border bg-[#E2725B]/10">
                   {[
-                    { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
-                    { id: 'budget', label: 'Ekonomi', icon: 'wallet' },
-                    { id: 'learn', label: 'Lär dig', icon: 'book-open' },
-                    { id: 'menu', label: 'Meny', icon: 'menu' }
+                    { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home', logo: './images/menu/hem.svg' },
+                    { id: 'budget', label: 'Ekonomi', icon: 'chart-pie', logo: './images/menu/ekonomi.svg' },
+                    { id: 'learn', label: 'Lär dig', icon: 'book-open', logo: './images/menu/lar-dig.svg' },
+                    { id: 'feedback', label: 'Feedback', icon: 'message-square', logo: './images/menu/feedback.svg' },
+                    { id: 'menu', label: 'Meny', icon: 'menu', logo: './images/menu/meny.svg' }
                   ].map((item) => (
                     <button
                       key={item.id}
                       onClick={() => { setActiveTab(item.id); if (item.id === 'menu') setMenuSubView('root'); }}
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${activeTab === item.id ? `${t.card} ${t.primaryText}` : t.textMuted}`}
                     >
-                      <Icon name={item.icon} className="h-3.5 w-3.5" />
+                      <img src={item.logo} alt="" width="18" height="18" className={`h-[18px] w-[18px] ${activeTab === item.id ? '' : 'opacity-60'}`} />
                       <span>{item.label}</span>
                     </button>
                   ))}
@@ -1955,14 +2159,27 @@
             {activeTab === 'budget' && renderEconomyHub()}
             {activeTab === 'learn' && renderLearnTab()}
             {activeTab === 'menu' && renderMenuTab()}
+            {activeTab === 'feedback' && (
+              <FeedbackTab
+                t={t}
+                getUsageSnapshot={getUsageSnapshot}
+                onSent={(sent) =>
+                  triggerCelebration(
+                    'Tack för din feedback!',
+                    sent ? 'Vi läser allt som kommer in.' : 'Den är sparad på din enhet.'
+                  )
+                }
+              />
+            )}
           </main>
 
-          <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pt-2 pb-4 border-t grid grid-cols-4 gap-1 backdrop-blur-md ${t.navBg}`}>
+          <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pt-2 pb-4 border-t grid grid-cols-5 gap-1 backdrop-blur-md ${t.navBg}`}>
             {[
-              { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
-              { id: 'budget', label: 'Ekonomi', icon: 'wallet' },
-              { id: 'learn', label: 'Lär dig', icon: 'book-open' },
-              { id: 'menu', label: 'Meny', icon: 'menu' }
+              { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home', logo: './images/menu/hem.svg' },
+              { id: 'budget', label: 'Ekonomi', icon: 'chart-pie', logo: './images/menu/ekonomi.svg' },
+              { id: 'learn', label: 'Lär dig', icon: 'book-open', logo: './images/menu/lar-dig.svg' },
+              { id: 'feedback', label: 'Feedback', icon: 'message-square', logo: './images/menu/feedback.svg' },
+              { id: 'menu', label: 'Meny', icon: 'menu', logo: './images/menu/meny.svg' }
             ].map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -1972,7 +2189,7 @@
                   className={`flex flex-col items-center justify-center py-1 rounded-2xl cursor-pointer ${isActive ? t.primaryText : t.textMuted}`}
                 >
                   <div className={`px-3.5 py-1.5 rounded-xl ${isActive ? `${t.primarySoft} border` : ''}`}>
-                    <Icon name={item.icon} className="h-4 w-4" />
+                    <img src={item.logo} alt="" width="24" height="24" className={`h-6 w-6 transition-opacity ${isActive ? '' : 'opacity-60'}`} />
                   </div>
                   <span className="text-[11px] font-bold mt-0.5">{item.label}</span>
                 </button>
@@ -1981,6 +2198,220 @@
           </nav>
 
           {renderBottomSheet()}
+        </div>
+      );
+    }
+
+    // --- FEEDBACK ---
+    // Feedback sparas i Supabase (tabellen skapas med supabase/feedback.sql).
+    // Fyll i från Supabase: Project Settings -> API. Nyckeln är den publika
+    // anon/publishable-nyckeln, aldrig service_role/secret.
+    const SUPABASE_URL = '';
+    const SUPABASE_ANON_KEY = '';
+    const FEEDBACK_ENDPOINT = SUPABASE_URL ? `${SUPABASE_URL.replace(/\/$/, '')}/rest/v1/feedback` : '';
+    const FEEDBACK_EMAIL = '';
+    const FEEDBACK_CLIENT_KEY = 'holo_client_id_v1';
+
+    // Slumpat id per enhet, så att flera svar från samma enhet kan grupperas utan att veta vem det är
+    const getClientId = () => {
+      try {
+        let id = localStorage.getItem(FEEDBACK_CLIENT_KEY);
+        if (!id) {
+          id = (crypto.randomUUID && crypto.randomUUID()) || createId('client');
+          localStorage.setItem(FEEDBACK_CLIENT_KEY, id);
+        }
+        return id;
+      } catch {
+        return null;
+      }
+    };
+    const FEEDBACK_STORAGE_KEY = 'holo_feedback_v1';
+    const FEEDBACK_CATEGORIES = [
+      { id: 'idea', label: 'Förslag', icon: 'lightbulb' },
+      { id: 'bug', label: 'Något fel', icon: 'bug' },
+      { id: 'praise', label: 'Beröm', icon: 'heart' },
+      { id: 'other', label: 'Annat', icon: 'message-circle' }
+    ];
+
+    const loadFeedbackHistory = () => {
+      try {
+        const list = JSON.parse(localStorage.getItem(FEEDBACK_STORAGE_KEY) || '[]');
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    };
+
+    function FeedbackTab({ t, getUsageSnapshot, onSent }) {
+      const [category, setCategory] = useState('idea');
+      const [rating, setRating] = useState(0);
+      const [message, setMessage] = useState('');
+      const [email, setEmail] = useState('');
+      const [shareUsage, setShareUsage] = useState(false);
+      const [consent, setConsent] = useState(false);
+      const [sending, setSending] = useState(false);
+      const [error, setError] = useState('');
+      const [history, setHistory] = useState(loadFeedbackHistory);
+
+      const isConfigured = Boolean(FEEDBACK_ENDPOINT || FEEDBACK_EMAIL);
+      const canSend = message.trim().length > 0 && consent && !sending;
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!canSend) return;
+        setError('');
+        const entry = {
+          id: createId('fb'),
+          createdAt: new Date().toISOString(),
+          category,
+          rating: rating || null,
+          message: message.trim(),
+          email: email.trim() || null,
+          consent: true,
+          usage: shareUsage ? getUsageSnapshot() : null,
+          appVersion: TAX_YEAR.year,
+          userAgent: navigator.userAgent,
+          language: navigator.language
+        };
+
+        setSending(true);
+        try {
+          if (FEEDBACK_ENDPOINT) {
+            const res = await fetch(FEEDBACK_ENDPOINT, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: SUPABASE_ANON_KEY,
+                Prefer: 'return=minimal'
+              },
+              body: JSON.stringify({
+                client_id: getClientId(),
+                category: entry.category,
+                rating: entry.rating,
+                message: entry.message,
+                email: entry.email,
+                consent: true,
+                usage: entry.usage,
+                app_version: String(entry.appVersion),
+                user_agent: entry.userAgent.slice(0, 500),
+                language: entry.language.slice(0, 20)
+              })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          } else if (FEEDBACK_EMAIL) {
+            const subject = `Holo feedback: ${FEEDBACK_CATEGORIES.find((c) => c.id === category)?.label}`;
+            const body = `${entry.message}\n\n---\n${JSON.stringify({ ...entry, message: undefined }, null, 2)}`;
+            window.location.href = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+          }
+          const next = [{ id: entry.id, createdAt: entry.createdAt, category, rating: entry.rating, message: entry.message, sent: isConfigured }, ...history].slice(0, 20);
+          setHistory(next);
+          try { localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(next)); } catch {}
+          setMessage('');
+          setRating(0);
+          onSent(isConfigured);
+        } catch {
+          setError('Det gick inte att skicka just nu. Försök igen om en stund.');
+        } finally {
+          setSending(false);
+        }
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className={`p-4 rounded-3xl border ${t.primarySoft}`}>
+            <h2 className="font-extrabold text-sm">Tyck till om Holo</h2>
+            <p className="text-[11px] opacity-90">Dina tankar hjälper oss att göra appen bättre – stort som smått.</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className={`p-4 rounded-3xl border space-y-3.5 ${t.card}`}>
+            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl border bg-[#E2725B]/10">
+              {FEEDBACK_CATEGORIES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setCategory(c.id)}
+                  className={`py-2 px-1 rounded-xl text-[11px] font-bold flex flex-col items-center gap-0.5 cursor-pointer ${category === c.id ? `${t.card} ${t.primaryText} shadow-2xs` : t.textMuted}`}
+                >
+                  <Icon name={c.icon} className="h-3.5 w-3.5" />
+                  <span>{c.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <p className={`text-[11px] font-bold mb-1 ${t.textSecondary}`}>Hur nöjd är du med Holo?</p>
+              <div className="flex gap-1">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button key={n} type="button" onClick={() => setRating(n === rating ? 0 : n)} aria-label={`${n} av 5`} className={`p-1 cursor-pointer ${n <= rating ? t.primaryText : t.textMuted}`}>
+                    <Icon name="star" className={`h-5 w-5 ${n <= rating ? 'fill-current' : ''}`} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <textarea
+              required
+              rows={4}
+              maxLength={2000}
+              placeholder="Vad fungerar bra, vad saknas eller vad krånglar?"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`}
+            />
+
+            <input
+              type="email"
+              placeholder="E-post (valfritt, om du vill ha svar)"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`}
+            />
+
+            <label className={`flex items-start gap-2 text-[11px] cursor-pointer ${t.textSecondary}`}>
+              <input type="checkbox" checked={shareUsage} onChange={(e) => setShareUsage(e.target.checked)} className="mt-0.5 accent-[#E2725B]" />
+              <span>Bifoga anonym användningsdata (antal poster, avrundade summor och vilka delar av appen du använder). Inga namn eller enskilda poster skickas.</span>
+            </label>
+
+            <label className={`flex items-start gap-2 text-[11px] cursor-pointer ${t.textSecondary}`}>
+              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 accent-[#E2725B]" />
+              <span>Jag godkänner att min feedback sparas och används för att utveckla Holo.</span>
+            </label>
+
+            <details className={`text-[10px] ${t.textMuted}`}>
+              <summary className="cursor-pointer font-bold">Så hanteras dina uppgifter</summary>
+              <p className="mt-1">
+                Feedbacken sparas i en databas hos Supabase (EU-region) och läses bara av Holos utvecklare för att förbättra appen.
+                Vi sparar din text, kategori, betyg, e-post om du anger den, webbläsartyp, språk och ett slumpat id för din enhet.
+                Din ekonomi och dina poster stannar på din enhet; bara om du kryssar i anonym användningsdata skickas antal poster och
+                avrundade summor. Vill du att vi raderar din feedback, skicka en ny feedback och be om det.
+              </p>
+            </details>
+
+            {error && <p className="text-[11px] font-bold text-red-500">{error}</p>}
+            {!isConfigured && (
+              <p className={`text-[10px] ${t.textMuted}`}>Feedback sparas just nu bara på din enhet.</p>
+            )}
+
+            <button type="submit" disabled={!canSend} className={`w-full py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 ${canSend ? `${t.primaryBg} cursor-pointer` : `${t.cardElevated} ${t.textMuted} cursor-not-allowed`}`}>
+              <Icon name="send" className="h-4 w-4" />
+              <span>{sending ? 'Skickar…' : 'Skicka feedback'}</span>
+            </button>
+          </form>
+
+          {history.length > 0 && (
+            <div className={`p-4 rounded-3xl border space-y-2 ${t.card}`}>
+              <h3 className={`font-extrabold text-xs ${t.textPrimary}`}>Din tidigare feedback</h3>
+              {history.slice(0, 5).map((h) => (
+                <div key={h.id} className={`p-2.5 rounded-xl border text-[11px] ${t.cardElevated}`}>
+                  <div className={`flex justify-between ${t.textMuted}`}>
+                    <span>{FEEDBACK_CATEGORIES.find((c) => c.id === h.category)?.label}{h.rating ? ` • ${h.rating}/5` : ''}</span>
+                    <span>{new Date(h.createdAt).toLocaleDateString('sv-SE')}</span>
+                  </div>
+                  <p className={`mt-1 line-clamp-2 ${t.textSecondary}`}>{h.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       );
     }
@@ -1998,8 +2429,8 @@
             <button type="button" onClick={onClose} className={t.textMuted}><Icon name="x" className="h-4 w-4" /></button>
           </div>
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border bg-[#E2725B]/10">
-            <button type="button" onClick={() => setIsTaxableSalary(true)} className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${isTaxableSalary ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Lön före skatt (Tab. 32)</button>
-            <button type="button" onClick={() => setIsTaxableSalary(false)} className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${!isTaxableSalary ? `${t.card} ${t.primaryText}` : t.textMuted}`}>Skattefri / Netto</button>
+            <button type="button" onClick={() => setIsTaxableSalary(true)} className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${isTaxableSalary ? `${t.card} ${t.primaryText}` : t.textMuted} flex items-center justify-center gap-1`}><Icon name="briefcase" className="h-3.5 w-3.5" />Lön före skatt (Tab. 32)</button>
+            <button type="button" onClick={() => setIsTaxableSalary(false)} className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${!isTaxableSalary ? `${t.card} ${t.primaryText}` : t.textMuted} flex items-center justify-center gap-1`}><Icon name="hand-coins" className="h-3.5 w-3.5" />Skattefri / Netto</button>
           </div>
           <input type="text" required placeholder="T.ex. Månadslön (före skatt)" value={name} onChange={(e) => setName(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />
           <input type="number" required min="1" placeholder="Belopp (kr/mån)" value={amount} onChange={(e) => setAmount(e.target.value)} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${t.inputBg}`} />

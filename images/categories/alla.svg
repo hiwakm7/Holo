@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160"><defs><clipPath id="card"><rect width="320" height="160" rx="28"/></clipPath></defs><g clip-path="url(#card)"><rect width="320" height="160" fill="#FCEAE5"/><circle cx="270" cy="30" r="46" fill="#F9D5C7"/><circle cx="40" cy="140" r="34" fill="#F9D5C7"/></g>
+  <g transform="translate(112 22) scale(0.19)"><path d="M256 168 C 214 132, 120 146, 112 250 C 104 352, 186 420, 256 420 C 326 420, 408 352, 400 250 C 392 146, 298 132, 256 168 Z" fill="#F0A484" stroke="#E2725B" stroke-width="20"/><path d="M252 142 C 282 96, 344 88, 372 108 C 344 148, 290 160, 252 142 Z" fill="#9DBB7E"/></g>
+  <path d="M70 120h180" stroke="#E2725B" stroke-width="6" stroke-linecap="round"/>
+  <rect x="80" y="96" width="22" height="24" rx="4" fill="#F0A484"/><rect x="110" y="84" width="22" height="36" rx="4" fill="#E2725B"/>
+  <rect x="190" y="90" width="22" height="30" rx="4" fill="#F0A484"/><rect x="220" y="76" width="22" height="44" rx="4" fill="#E2725B"/>
+</svg>
