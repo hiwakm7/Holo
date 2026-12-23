@@ -1831,6 +1831,14 @@
 
         return (
           <div className="space-y-3">
+            <div className={`p-4 rounded-3xl border flex items-center gap-3 ${t.card}`}>
+              <img src="./icon.svg" alt="Holo" width="56" height="56" className="h-14 w-14 rounded-2xl shadow-sm" />
+              <div>
+                <p className={`font-extrabold text-base leading-tight ${t.textPrimary}`}>Holo</p>
+                <p className={`text-[11px] font-medium ${t.primaryText}`}>Din stöttande ekonomicoach</p>
+              </div>
+            </div>
+
             <div className={`p-4 rounded-3xl border space-y-2.5 ${t.goldSoft}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -2059,18 +2067,18 @@
 
                 <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl border bg-[#E2725B]/10">
                   {[
-                    { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
-                    { id: 'budget', label: 'Ekonomi', icon: 'chart-pie' },
-                    { id: 'learn', label: 'Lär dig', icon: 'book-open' },
-                    { id: 'feedback', label: 'Feedback', icon: 'message-square' },
-                    { id: 'menu', label: 'Meny', icon: 'menu' }
+                    { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home', logo: './images/menu/hem.svg' },
+                    { id: 'budget', label: 'Ekonomi', icon: 'chart-pie', logo: './images/menu/ekonomi.svg' },
+                    { id: 'learn', label: 'Lär dig', icon: 'book-open', logo: './images/menu/lar-dig.svg' },
+                    { id: 'feedback', label: 'Feedback', icon: 'message-square', logo: './images/menu/feedback.svg' },
+                    { id: 'menu', label: 'Meny', icon: 'menu', logo: './images/menu/meny.svg' }
                   ].map((item) => (
                     <button
                       key={item.id}
                       onClick={() => { setActiveTab(item.id); if (item.id === 'menu') setMenuSubView('root'); }}
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${activeTab === item.id ? `${t.card} ${t.primaryText}` : t.textMuted}`}
                     >
-                      <Icon name={item.icon} className="h-3.5 w-3.5" />
+                      <img src={item.logo} alt="" width="18" height="18" className={`h-[18px] w-[18px] ${activeTab === item.id ? '' : 'opacity-60'}`} />
                       <span>{item.label}</span>
                     </button>
                   ))}
@@ -2148,11 +2156,11 @@
 
           <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pt-2 pb-4 border-t grid grid-cols-5 gap-1 backdrop-blur-md ${t.navBg}`}>
             {[
-              { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home' },
-              { id: 'budget', label: 'Ekonomi', icon: 'chart-pie' },
-              { id: 'learn', label: 'Lär dig', icon: 'book-open' },
-              { id: 'feedback', label: 'Feedback', icon: 'message-square' },
-              { id: 'menu', label: 'Meny', icon: 'menu' }
+              { id: 'home', label: isAdvancedMode ? 'Pro Hem' : 'Hem', icon: 'home', logo: './images/menu/hem.svg' },
+              { id: 'budget', label: 'Ekonomi', icon: 'chart-pie', logo: './images/menu/ekonomi.svg' },
+              { id: 'learn', label: 'Lär dig', icon: 'book-open', logo: './images/menu/lar-dig.svg' },
+              { id: 'feedback', label: 'Feedback', icon: 'message-square', logo: './images/menu/feedback.svg' },
+              { id: 'menu', label: 'Meny', icon: 'menu', logo: './images/menu/meny.svg' }
             ].map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -2162,7 +2170,7 @@
                   className={`flex flex-col items-center justify-center py-1 rounded-2xl cursor-pointer ${isActive ? t.primaryText : t.textMuted}`}
                 >
                   <div className={`px-3.5 py-1.5 rounded-xl ${isActive ? `${t.primarySoft} border` : ''}`}>
-                    <Icon name={item.icon} className="h-4 w-4" />
+                    <img src={item.logo} alt="" width="24" height="24" className={`h-6 w-6 transition-opacity ${isActive ? '' : 'opacity-60'}`} />
                   </div>
                   <span className="text-[11px] font-bold mt-0.5">{item.label}</span>
                 </button>
