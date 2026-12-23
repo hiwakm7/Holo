@@ -231,6 +231,8 @@
     const getMemberColorStyle = (colorId) =>
       MEMBER_COLORS.find((c) => c.id === colorId) || MEMBER_COLORS[0];
 
+    // Reservlista om data/offers.json inte kan hämtas. Den riktiga listan uppdateras
+    // automatiskt varje dag av .github/workflows/update-offers.yml.
     const MARKET_OFFERS = [
       {
         id: 'offer-mob-1',
@@ -528,6 +530,26 @@
       useEffect(() => {
         if (viewMode !== 'shared' && !members.some((m) => m.id === viewMode)) setViewMode('shared');
       }, [viewMode, members]);
+
+      // Aktuella erbjudanden och priser (uppdateras dagligen i data/offers.json)
+      const [marketOffers, setMarketOffers] = useState(MARKET_OFFERS);
+      const [offersUpdatedAt, setOffersUpdatedAt] = useState(null);
+      useEffect(() => {
+        fetch('./data/offers.json', { cache: 'no-cache' })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data && Array.isArray(data.offers) && data.offers.length > 0) {
+              setMarketOffers(
+                data.offers
+                  .filter((o) => o && o.id && o.provider && Number(o.monthlyPrice) > 0)
+                  // Tillåt bara vanliga webblänkar som affiliatelänk
+                  .map((o) => ({ ...o, affiliateUrl: /^https:\/\//i.test(o.affiliateUrl || '') ? o.affiliateUrl : '' }))
+              );
+              setOffersUpdatedAt(data.updatedAt || null);
+            }
+          })
+          .catch(() => {});
+      }, []);
 
       // PWA INSTALLATIONSSTÖD
       const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
@@ -1328,7 +1350,7 @@
         const variablePct = Math.min(100 - fixedPct, Math.round((budgetSummary.variable / base) * 100));
         const savingsPct = Math.min(100 - fixedPct - variablePct, Math.round((budgetSummary.savings / base) * 100));
         const filteredItems = budgetFilter === 'all' ? currentBudgetItems : currentBudgetItems.filter((item) => item.type === budgetFilter);
-        const filteredOffers = MARKET_OFFERS.filter((offer) => {
+        const filteredOffers = marketOffers.filter((offer) => {
           if (selectedDealCategory !== 'Alla' && offer.category !== selectedDealCategory) return false;
           if (onlyNoBinding && offer.bindingMonths > 0) return false;
           return true;
@@ -1555,7 +1577,12 @@
                       height="160"
                       className="w-full h-28 object-cover rounded-3xl"
                     />
-                    {filteredOffers.map((offer) => (
+                    <p className={`text-[10px] ${t.textMuted}`}>
+                      {offersUpdatedAt ? `Priser uppdaterade ${new Date(offersUpdatedAt).toLocaleDateString('sv-SE')}. ` : ''}
+                      {filteredOffers.some((o) => o.affiliateUrl) ? 'Vissa länkar är annonslänkar som kan ge Holo ersättning. ' : ''}
+                      Billigast visas först.
+                    </p>
+                    {[...filteredOffers].sort((a, b) => a.monthlyPrice - b.monthlyPrice).map((offer) => (
                       <div key={offer.id} className={`p-4 rounded-3xl border space-y-2.5 ${t.card}`}>
                         <div className="flex items-start justify-between gap-3">
                           <ProviderLogo name={offer.provider} logo={offer.logo} />
@@ -1566,7 +1593,24 @@
                           </div>
                           <p className={`font-extrabold text-base ${t.primaryText}`}>{formatSEK(offer.monthlyPrice)}/mån</p>
                         </div>
-                        <button onClick={() => applyMarketOffer(offer)} className={`w-full py-2.5 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Välj {offer.provider}</button>
+                        {offer.affiliateUrl ? (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <a
+                              href={offer.affiliateUrl}
+                              target="_blank"
+                              rel="sponsored noopener noreferrer"
+                              className={`py-2.5 rounded-2xl text-xs font-bold text-center flex items-center justify-center gap-1 ${t.primaryBg}`}
+                            >
+                              <Icon name="external-link" className="h-3.5 w-3.5" /> Till {offer.provider}
+                            </a>
+                            <button onClick={() => applyMarketOffer(offer)} className={`py-2.5 rounded-2xl text-xs font-bold border cursor-pointer ${t.cardElevated} ${t.textPrimary}`}>Lägg i mina avtal</button>
+                          </div>
+                        ) : (
+                          <button onClick={() => applyMarketOffer(offer)} className={`w-full py-2.5 rounded-2xl text-xs font-bold cursor-pointer ${t.primaryBg}`}>Välj {offer.provider}</button>
+                        )}
+                        {offer.affiliateUrl && (
+                          <p className={`text-[9px] ${t.textMuted}`}>Annonslänk · Holo kan få ersättning om du tecknar avtal via länken. Det påverkar inte ditt pris.</p>
+                        )}
                       </div>
                     ))}
                   </div>

@@ -1,0 +1,34 @@
+{
+  "_info": "Prisflöden som hämtas automatiskt varje dag av scripts/update-offers.mjs. Sätt enabled till true när du är godkänd i programmet och har lagt in hemligheten i GitHub (Settings -> Secrets and variables -> Actions).",
+  "maxPerCategory": 4,
+  "sources": [
+    {
+      "id": "tradedoubler-bredbandsval",
+      "type": "tradedoubler",
+      "enabled": false,
+      "tokenEnv": "TRADEDOUBLER_TOKEN",
+      "feedIds": [],
+      "query": "",
+      "category": "Bredband & Nät",
+      "provider": "Bredbandsval",
+      "badge": "Aktuellt pris"
+    },
+    {
+      "id": "adtraction-mobil",
+      "type": "adtraction-xml",
+      "enabled": false,
+      "urlEnv": "ADTRACTION_FEED_MOBIL",
+      "category": "Mobilabonnemang",
+      "provider": "",
+      "badge": "Aktuellt pris",
+      "fields": {
+        "item": "product",
+        "name": "ProductName",
+        "brand": "Manufacturer",
+        "price": "Price",
+        "url": "TrackingUrl",
+        "description": "Description"
+      }
+    }
+  ]
+}
