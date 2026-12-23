@@ -1,6 +1,6 @@
 // Holo service worker: gör appen installerbar och användbar offline.
 // Höj CACHE_VERSION när appens filer ändras så att gamla cachar rensas.
-const CACHE_VERSION = 'holo-v3';
+const CACHE_VERSION = 'holo-v4';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,7 +9,12 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './images/categories/alla.svg',
+  './images/categories/el.svg',
+  './images/categories/mobil.svg',
+  './images/categories/bredband.svg',
+  './images/categories/forsakring.svg'
 ];
 
 self.addEventListener('install', (event) => {
